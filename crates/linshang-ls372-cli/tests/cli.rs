@@ -69,6 +69,22 @@ fn show_json_and_csv() {
 }
 
 #[test]
+fn settings() {
+    assert_eq!(stdout(&["settings"]), "Language  English\nAuto Off  on, 15 min\n");
+    let csv = "language,auto_off,auto_off_minutes\nEnglish,true,15\n";
+    assert_eq!(stdout(&["settings", "-f", "csv"]), csv);
+    let json = "{\"language\":\"English\",\"auto_off\":true,\"auto_off_minutes\":15}\n";
+    assert_eq!(stdout(&["settings", "-f", "json"]), json);
+    let changed = stdout(&["settings", "--language", "turkish", "--auto-off", "30"]);
+    assert_eq!(changed, "Language  Turkish\nAuto Off  on, 30 min\n");
+    assert_eq!(stdout(&["settings", "--auto-off", "off"]), "Language  English\nAuto Off  off, 15 min\n");
+    for wrong in [["--auto-off", "0"], ["--auto-off", "31"], ["--auto-off", "on"], ["--language", "klingon"]]
+    {
+        assert_eq!(run(&[&["settings"], &wrong[..]].concat()).status.code(), Some(2), "{wrong:?}");
+    }
+}
+
+#[test]
 fn history() {
     let text = "lab1white         L*  62.19  a*  -3.62  b*  -2.57\n\
                 lab1blue          L*  26.36  a*   0.19  b* -37.35\n";

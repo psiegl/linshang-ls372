@@ -21,6 +21,10 @@ pub enum Error {
     /// The meter's answers lag behind the commands, so a reading could be an
     /// old one. Unplugging the USB cable and plugging it in again helps.
     OutOfStep,
+    /// The meter can't be set to this value.
+    Invalid(String),
+    /// The meter confirmed a new setting, but still has another value.
+    NotStored,
     /// The meter's answer has a wrong length, start byte or CRC.
     BadReply(Vec<u8>),
 }
@@ -37,6 +41,8 @@ impl fmt::Display for Error {
                 f,
                 "the meter's answers lag behind, so readings could be old ones; unplug the USB cable and plug it in again"
             ),
+            Error::Invalid(e) => write!(f, "{e}"),
+            Error::NotStored => write!(f, "the meter did not store the new setting"),
             Error::BadReply(bytes) => {
                 write!(f, "bad reply from the meter:")?;
                 bytes.iter().try_for_each(|b| write!(f, " {b:02x}"))

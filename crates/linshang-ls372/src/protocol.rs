@@ -1,6 +1,8 @@
 //! The LS372's frames, without any I/O. See `docs/protocol.md`.
 
-use crate::{Error, HistoryEntry, Lab, Lch, Luv, Reading, Result, SPECTRUM_LEN, Spectrum, Yxy};
+use crate::{
+    Error, HistoryEntry, Lab, Language, Lch, Luv, Reading, Result, SPECTRUM_LEN, Settings, Spectrum, Yxy,
+};
 
 /// Size of a HID report, in both directions.
 pub const REPORT_LEN: usize = 64;
@@ -14,6 +16,7 @@ pub const FRAME_START: u8 = 0xAB;
 pub(crate) const FN_DYNAMIC: u8 = 0x20;
 pub(crate) const FN_MEASURE: u8 = 0x44;
 pub(crate) const FN_MEMORY: u8 = 0x40;
+pub(crate) const FN_WRITE: u8 = 0x70;
 pub(crate) const SUB_IDENTITY: u16 = 5;
 pub(crate) const SUB_FIRMWARE: u16 = 12;
 pub(crate) const SUB_SPECTRUM: u16 = 0x49;
@@ -65,6 +68,10 @@ pub fn spectrum() -> Command {
 
 /// Longest piece of memory to ask for at once.
 pub(crate) const MEMORY_CHUNK: usize = 128;
+/// Where the settings are: language and Auto Off, each with its CRC.
+pub(crate) const SETTINGS: (u32, usize) = (0x2A, 8);
+/// Longest time until the meter switches itself off, as in its menu.
+pub(crate) const AUTO_OFF_MAX: u8 = 30;
 /// Where the history's counter is, with its CRC at the end.
 pub(crate) const HISTORY_HEAD: (u32, usize) = (0x1000, 34);
 /// The history is in one of these two areas; the meter changes to the other
@@ -89,6 +96,48 @@ pub fn memory(address: u32, len: u16) -> Command {
 pub fn parse_memory(r: &[u8], len: usize) -> Result<&[u8]> {
     check(r, len + 10)?;
     Ok(&r[8..8 + len])
+}
+
+/// Writes two bytes and their CRC. Private, and only for the settings: the
+/// memory around them holds the meter's calibration.
+fn write_setting(address: u32, value: [u8; 2]) -> Command {
+    let block = seal(value.to_vec());
+    let mut body = vec![FRAME_START, FN_WRITE];
+    body.extend(address.to_le_bytes());
+    body.extend((block.len() as u16).to_le_bytes());
+    body.extend(block);
+    Command { frame: seal(body), reply_len: WRITE_REPLY_LEN }
+}
+
+/// Length of the reply to a write: it repeats address and length.
+const WRITE_REPLY_LEN: usize = 10;
+
+/// Sets the language. Only for one that the meter has.
+pub fn set_language(language: Language) -> Result<Command> {
+    if let Language::Other(code) = language {
+        return Err(Error::Invalid(format!("unknown language {code}")));
+    }
+    Ok(write_setting(SETTINGS.0, [language.code(), 0]))
+}
+
+/// Sets Auto Off, with 1 to 30 minutes.
+pub fn set_auto_off(on: bool, minutes: u8) -> Result<Command> {
+    if !(1..=AUTO_OFF_MAX).contains(&minutes) {
+        return Err(Error::Invalid(format!("Auto Off takes 1 to {AUTO_OFF_MAX} minutes, not {minutes}")));
+    }
+    Ok(write_setting(SETTINGS.0 + 4, [on.into(), minutes]))
+}
+
+/// The settings, from their place in the memory.
+pub fn parse_settings(block: &[u8]) -> Result<Settings> {
+    match *block {
+        [language, 0, _, _, on @ (0 | 1), minutes, _, _]
+            if crc16(&block[..4]) == 0 && crc16(&block[4..]) == 0 =>
+        {
+            Ok(Settings { language: language.into(), auto_off: on == 1, auto_off_minutes: minutes })
+        }
+        _ => Err(Error::BadReply(block.to_vec())),
+    }
 }
 
 /// Number of saved readings and the CRC over all of them, from the history's
@@ -167,6 +216,7 @@ pub(crate) fn split_frame(rx: &mut Vec<u8>) -> Result<Option<Vec<u8>>> {
         [] | [FRAME_START] => return Ok(None),
         [FRAME_START, f, ..] if f & 0x80 != 0 => Some(5),
         [FRAME_START, FN_MEASURE, ..] => Some(MEASUREMENT_LEN),
+        [FRAME_START, FN_WRITE, ..] => Some(WRITE_REPLY_LEN),
         [FRAME_START, FN_DYNAMIC, a, b, ..] => known(u16::from_le_bytes([a, b])),
         [FRAME_START, FN_MEMORY, _, _, _, _, a, b, ..] => Some(usize::from(u16::from_le_bytes([a, b])) + 10),
         [FRAME_START, FN_DYNAMIC | FN_MEMORY, ..] => return Ok(None),
@@ -266,6 +316,47 @@ mod tests {
         assert_eq!(reports[1][..4], [REPORT_ID, 8, 62, 63]);
         let back: Vec<u8> = reports.iter().flat_map(|r| from_report(r).unwrap().to_vec()).collect();
         assert_eq!(back, frame);
+    }
+
+    #[test]
+    fn settings_as_the_meter_stores_them() {
+        // Read from a real meter; its menu showed the same.
+        let on = [0x01, 0x00, 0x00, 0x20, 0x01, 0x0F, 0x40, 0x24];
+        let expected = Settings { language: crate::Language::English, auto_off: true, auto_off_minutes: 15 };
+        assert_eq!(parse_settings(&on).unwrap(), expected);
+        let off = [0x03, 0x00, 0x01, 0x40, 0x00, 0x10, 0x00, 0x7C];
+        let expected = Settings { language: crate::Language::Turkish, auto_off: false, auto_off_minutes: 16 };
+        assert_eq!(parse_settings(&off).unwrap(), expected);
+        for i in 0..8 {
+            let mut bad = on;
+            bad[i] ^= 1;
+            assert!(parse_settings(&bad).is_err());
+        }
+        assert!(parse_settings(&[0xFF; 8]).is_err());
+    }
+
+    #[test]
+    fn writing_settings() {
+        // As sent to a real meter, which took it over.
+        let one_minute = [0xAB, 0x70, 0x2E, 0, 0, 0, 4, 0, 0x01, 0x01, 0xC1, 0xE0, 0xC9, 0xE6];
+        let command = set_auto_off(true, 1).unwrap();
+        assert_eq!(command.frame, one_minute);
+        // Its answer.
+        let answer = [0xAB, 0x70, 0x2E, 0, 0, 0, 4, 0, 0x7E, 0x89];
+        assert_eq!(split_frame(&mut answer.to_vec()).unwrap().unwrap(), answer);
+        assert!(check(&answer, command.reply_len).is_ok() && answers(&answer, &command.frame));
+
+        // The same bytes as the meter stores itself.
+        assert_eq!(
+            set_language(Language::Turkish).unwrap().frame[2..12],
+            [0x2A, 0, 0, 0, 4, 0, 3, 0, 1, 0x40]
+        );
+        assert_eq!(set_auto_off(false, 16).unwrap().frame[8..12], [0x00, 0x10, 0x00, 0x7C]);
+
+        for minutes in [0, 31, 255] {
+            assert!(matches!(set_auto_off(true, minutes), Err(Error::Invalid(_))));
+        }
+        assert!(matches!(set_language(Language::Other(2)), Err(Error::Invalid(_))));
     }
 
     #[test]

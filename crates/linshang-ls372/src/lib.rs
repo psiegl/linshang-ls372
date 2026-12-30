@@ -1,7 +1,7 @@
 //! Read the Linshang LS372 colorimeter over USB or Bluetooth.
 //!
 //! ```no_run
-//! let mut meter = linshang_ls372::Meter::open()?;
+//! let meter = linshang_ls372::Meter::open()?;
 //! let reading = meter.measure()?;
 //! println!("L {} a {} b {}", reading.lab.l, reading.lab.a, reading.lab.b);
 //! for (i, percent) in meter.spectrum()?.iter().enumerate() {
@@ -16,6 +16,9 @@
 #[cfg(target_os = "linux")]
 mod ble;
 mod error;
+#[cfg(target_os = "linux")]
+mod event;
+mod link;
 mod meter;
 pub mod protocol;
 #[cfg(feature = "sim")]
@@ -76,6 +79,76 @@ pub struct HistoryEntry {
     pub name: String,
     /// CIE L\*a\*b\*, all that the meter keeps.
     pub lab: Lab,
+}
+
+/// Settings made in the meter's own menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settings {
+    /// Language of the menu.
+    pub language: Language,
+    /// Whether the meter switches itself off.
+    pub auto_off: bool,
+    /// After how many minutes; the meter keeps the number while `auto_off` is
+    /// `false`, too.
+    pub auto_off_minutes: u8,
+}
+
+/// Language of the meter's menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Language {
+    /// Number 0
+    Chinese,
+    /// Number 1
+    English,
+    /// Number 3
+    Turkish,
+    /// Any other number
+    Other(u8),
+}
+
+impl Language {
+    /// The number that the meter stores.
+    pub fn code(self) -> u8 {
+        match self {
+            Language::Chinese => 0,
+            Language::English => 1,
+            Language::Turkish => 3,
+            Language::Other(code) => code,
+        }
+    }
+}
+
+impl From<u8> for Language {
+    fn from(code: u8) -> Self {
+        match code {
+            0 => Language::Chinese,
+            1 => Language::English,
+            3 => Language::Turkish,
+            _ => Language::Other(code),
+        }
+    }
+}
+
+/// Reads a name such as `english`, in any case.
+impl std::str::FromStr for Language {
+    type Err = Error;
+
+    fn from_str(name: &str) -> Result<Self> {
+        [Language::Chinese, Language::English, Language::Turkish]
+            .into_iter()
+            .find(|l| l.to_string().eq_ignore_ascii_case(name))
+            .ok_or_else(|| Error::Invalid(format!("unknown language {name:?}")))
+    }
+}
+
+impl std::fmt::Display for Language {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Language::Other(code) => write!(f, "unknown ({code})"),
+            known => write!(f, "{known:?}"),
+        }
+    }
 }
 
 /// CIE XYZ in percent: a perfect white has Y = 100.

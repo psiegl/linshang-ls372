@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from types import TracebackType
 from typing import Any, final
 
@@ -46,12 +47,30 @@ class Meter:
 
         Over Bluetooth, the meter refuses to send it: MeterError.
         """
+    def settings(self) -> dict[str, Any]:
+        """The keys language, auto_off and auto_off_minutes, as set in the meter's menu."""
+    def set_language(self, language: str) -> None:
+        """Set the language of the meter's menu: "Chinese", "English" or "Turkish"."""
+    def set_auto_off(self, minutes: int | None) -> None:
+        """Switch off after 1 to 30 minutes without use, or never with None."""
     def history(self) -> list[tuple[str, tuple[float, float, float]]]:
         """The readings saved on the meter itself, oldest first: (name, (L*, a*, b*))."""
+    def on_button(
+        self,
+        function: Callable[[Reading], object] | None,
+        on_error: Callable[[Exception], object] | None = None,
+    ) -> None:
+        """Call `function` with each press of the meter's own button.
+
+        It is called as soon as the meter sends the reading, in a thread of its
+        own, and may use the meter. It replaces an earlier function; None ends
+        the calls. If the connection fails, `on_error` gets the exception, and
+        no more calls follow.
+        """
     def wait_button(self, timeout: float | None = None) -> Reading:
         """Wait up to `timeout` seconds for a press of the meter's own button."""
     def discard_pending(self) -> None:
-        """Drop earlier button presses. Every command does this first."""
+        """Drop earlier button presses. Without a button function, every command does this first."""
     def close(self) -> None: ...
     def __enter__(self) -> Meter: ...
     def __exit__(

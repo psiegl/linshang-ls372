@@ -20,7 +20,7 @@ The meter advertises as `LS372` and six digits, with service `0xFFF0`, also whil
 
 One value differs: over Bluetooth, the meter sends the hue × 100, over USB × 10. Nothing in the frame tells.
 
-Identity, firmware version and measurement work. The meter refuses to send the spectrum. Whether a press of its button sends a reply over Bluetooth, as it does over USB, is untested.
+Identity, firmware version and measurement work. The meter refuses to send the spectrum. A press of its button sends a measurement, as it does over USB.
 
 ## Frames
 
@@ -66,7 +66,25 @@ The meter's save button stores readings in its memory. It works only while USB i
 
 The entries are in one of the two areas; the other one is erased (`FF`). After deleting one of two readings, the remaining one was in the other area. The right area is the one whose entries match the CRC. After deleting all readings, the number is 0, and the CRC of the entries keeps its old value.
 
-Function `0x70` writes to the memory. This library does not use it: the same memory holds the meter's settings and what looks like its calibration.
+Function `0x70` writes to the memory. This library uses it only for the settings below: the memory around them holds what looks like the meter's calibration.
+
+## Settings
+
+| Address | Content |
+|---|---|
+| `0x2A` | language: 0 Chinese, 1 English, 3 Turkish; then a zero byte and the CRC of both |
+| `0x2E` | Auto Off: 1 on or 0 off; then the minutes, at most 30, and the CRC of both |
+
+Found by changing them in the meter's menu. A new value does not always show in the memory at once.
+
+To change one, write its two bytes and their CRC with function `0x70`: address (32 bits), length (16 bits, 4 here), the bytes with their CRC, then the CRC of the frame. The reply repeats the first 8 bytes. This sets Auto Off to 1 minute:
+
+```
+AB 70 2E 00 00 00 04 00 01 01 C1 E0 C9 E6
+AB 70 2E 00 00 00 04 00 7E 89
+```
+
+On a real meter, this changed nothing else in the memory from `0x0000` to `0x10FF`; the menu showed the new value, and the meter switched itself off after a minute. Setting the language to Turkish and back to English worked the same way.
 
 ## Late replies over USB
 

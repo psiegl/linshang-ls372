@@ -1,11 +1,11 @@
 //! C API of linshang-ls372. `include/ls372.h` documents it; keep both in step.
 
 use std::cell::RefCell;
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr;
 use std::time::Duration;
 
-use linshang_ls372::{Error, HistoryEntry, Meter, Reading, SPECTRUM_LEN};
+use linshang_ls372::{Error, HistoryEntry, Language, Meter, Reading, SPECTRUM_LEN, Settings};
 
 /// `ls372_status`
 #[repr(C)]
@@ -49,6 +49,25 @@ impl From<Reading> for CReading {
     }
 }
 
+/// `ls372_settings`
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct CSettings {
+    pub language: i32,
+    pub auto_off: i32,
+    pub auto_off_minutes: i32,
+}
+
+impl From<Settings> for CSettings {
+    fn from(s: Settings) -> Self {
+        CSettings {
+            language: s.language.code().into(),
+            auto_off: s.auto_off.into(),
+            auto_off_minutes: s.auto_off_minutes.into(),
+        }
+    }
+}
+
 /// `ls372_history_entry`
 #[repr(C)]
 #[allow(missing_docs)]
@@ -85,6 +104,7 @@ fn fail_with(e: &Error) -> Status {
         Error::BadReply(_) => Status::Reply,
         Error::Refused(_) => Status::Refused,
         Error::OutOfStep => Status::OutOfStep,
+        Error::Invalid(_) => Status::Argument,
         _ => Status::Io,
     };
     fail(status, &e.to_string())
@@ -97,10 +117,10 @@ fn fail_with(e: &Error) -> Status {
 unsafe fn store<T, U: From<T>>(
     meter: *mut Meter,
     out: *mut U,
-    call: impl FnOnce(&mut Meter) -> linshang_ls372::Result<T>,
+    call: impl FnOnce(&Meter) -> linshang_ls372::Result<T>,
 ) -> Status {
-    // SAFETY: the caller promises a valid meter that no one else is using.
-    let Some(meter) = (unsafe { meter.as_mut() }) else {
+    // SAFETY: the caller promises a valid meter; threads may share it.
+    let Some(meter) = (unsafe { meter.as_ref() }) else {
         return fail(Status::Argument, "meter is NULL");
     };
     if out.is_null() {
@@ -200,6 +220,46 @@ pub unsafe extern "C" fn ls372_wait_button(
     unsafe { store(meter, reading, |m| m.wait_button(timeout)) }
 }
 
+/// `ls372_button_function`
+pub type ButtonFunction = extern "C" fn(Status, *const CReading, *mut c_void);
+
+/// The caller's pointer, on its way to the button's thread.
+struct User(*mut c_void);
+
+// SAFETY: only passed on; the header says that another thread gets it.
+unsafe impl Send for User {}
+
+impl User {
+    fn get(&self) -> *mut c_void {
+        self.0
+    }
+}
+
+/// # Safety
+/// `meter` must be NULL or from `ls372_open`, and `function` must be fine with
+/// `user` in another thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ls372_on_button(
+    meter: *mut Meter,
+    function: Option<ButtonFunction>,
+    user: *mut c_void,
+) -> Status {
+    let user = User(user);
+    let set = |m: &Meter| {
+        match function {
+            None => m.stop_button(),
+            Some(function) => m.on_button(move |_, press| match press {
+                Ok(reading) => function(Status::Ok, &reading.into(), user.get()),
+                Err(e) => function(fail_with(&e), ptr::null(), user.get()),
+            }),
+        }
+        Ok(())
+    };
+    let mut nothing = ();
+    // SAFETY: passed on to the caller; `nothing` is writable.
+    unsafe { store(meter, &mut nothing, set) }
+}
+
 /// # Safety
 /// `meter` must be NULL or from `ls372_open`.
 #[unsafe(no_mangle)]
@@ -207,6 +267,38 @@ pub unsafe extern "C" fn ls372_discard_pending(meter: *mut Meter) -> Status {
     let mut nothing = ();
     // SAFETY: passed on to the caller; `nothing` is writable.
     unsafe { store(meter, &mut nothing, Meter::discard_pending) }
+}
+
+/// # Safety
+/// `meter` must be NULL or from `ls372_open`, `settings` NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ls372_read_settings(meter: *mut Meter, settings: *mut CSettings) -> Status {
+    // SAFETY: passed on to the caller.
+    unsafe { store(meter, settings, Meter::settings) }
+}
+
+/// # Safety
+/// `meter` must be NULL or from `ls372_open`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ls372_set_language(meter: *mut Meter, language: i32) -> Status {
+    let Ok(code) = u8::try_from(language) else {
+        return fail(Status::Argument, &format!("unknown language {language}"));
+    };
+    let mut nothing = ();
+    // SAFETY: passed on to the caller; `nothing` is writable.
+    unsafe { store(meter, &mut nothing, |m| m.set_language(Language::from(code))) }
+}
+
+/// # Safety
+/// `meter` must be NULL or from `ls372_open`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ls372_set_auto_off(meter: *mut Meter, minutes: i32) -> Status {
+    let Ok(minutes) = u8::try_from(minutes) else {
+        return fail(Status::Argument, &format!("Auto Off can't take {minutes} minutes"));
+    };
+    let mut nothing = ();
+    // SAFETY: passed on to the caller; `nothing` is writable.
+    unsafe { store(meter, &mut nothing, |m| m.set_auto_off((minutes > 0).then_some(minutes))) }
 }
 
 /// # Safety
@@ -222,7 +314,7 @@ pub unsafe extern "C" fn ls372_history(
     if entries.is_null() && capacity > 0 {
         return fail(Status::Argument, "entries is NULL");
     }
-    let read = |m: &mut Meter| {
+    let read = |m: &Meter| {
         let history = m.history()?;
         let total = history.len();
         for (i, entry) in history.into_iter().take(capacity).enumerate() {

@@ -1,6 +1,6 @@
 //! The native part of the Python package `linshang_ls372`.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use linshang_ls372::{Error, SPECTRUM_LEN, wavelength};
@@ -21,6 +21,7 @@ const SLICE: Duration = Duration::from_millis(100);
 fn to_py(e: Error) -> PyErr {
     match e {
         Error::Timeout => PyTimeoutError::new_err(e.to_string()),
+        Error::Invalid(e) => PyValueError::new_err(e),
         _ => MeterError::new_err(e.to_string()),
     }
 }
@@ -107,18 +108,18 @@ impl Reading {
 /// An open LS372: the one at `path`, or the first one found on USB. On Linux,
 /// the path "ble" or "ble:NAME" connects over Bluetooth.
 #[pyclass(frozen, module = "linshang_ls372")]
-struct Meter(Mutex<Option<linshang_ls372::Meter>>);
+struct Meter(Mutex<Option<Arc<linshang_ls372::Meter>>>);
 
 impl Meter {
     /// Runs `f` on the open meter, without the GIL.
     fn with<T: Send>(
         &self,
         py: Python<'_>,
-        f: impl FnOnce(&mut linshang_ls372::Meter) -> linshang_ls372::Result<T> + Send,
+        f: impl FnOnce(&linshang_ls372::Meter) -> linshang_ls372::Result<T> + Send,
     ) -> PyResult<T> {
         py.detach(|| {
-            let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            guard.as_mut().map(f)
+            let meter = self.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            meter.as_deref().map(f)
         })
         .ok_or_else(|| PyValueError::new_err("the meter is closed"))?
         .map_err(to_py)
@@ -136,7 +137,7 @@ impl Meter {
                 None => linshang_ls372::Meter::open(),
             })
             .map_err(to_py)?;
-        Ok(Meter(Mutex::new(Some(meter))))
+        Ok(Meter(Mutex::new(Some(Arc::new(meter)))))
     }
 
     /// The serial number.
@@ -160,11 +161,74 @@ impl Meter {
         self.with(py, linshang_ls372::Meter::spectrum).map(|s| s.to_vec())
     }
 
+    /// The language and Auto Off as set in the meter's menu, as a dict with
+    /// the keys language, auto_off and auto_off_minutes. Changes nothing.
+    fn settings<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let s = self.with(py, linshang_ls372::Meter::settings)?;
+        let d = PyDict::new(py);
+        d.set_item("language", s.language.to_string())?;
+        d.set_item("auto_off", s.auto_off)?;
+        d.set_item("auto_off_minutes", s.auto_off_minutes)?;
+        Ok(d)
+    }
+
+    /// Set the language of the meter's menu: "Chinese", "English" or "Turkish".
+    fn set_language(&self, py: Python<'_>, language: &str) -> PyResult<()> {
+        let language = language.parse().map_err(to_py)?;
+        self.with(py, |m| m.set_language(language))
+    }
+
+    /// Make the meter switch itself off after 1 to 30 minutes without use, or
+    /// never with None.
+    fn set_auto_off(&self, py: Python<'_>, minutes: Option<i64>) -> PyResult<()> {
+        // Numbers beyond u8 are as wrong as 255.
+        let minutes = minutes.map(|m| u8::try_from(m).unwrap_or(u8::MAX));
+        self.with(py, |m| m.set_auto_off(minutes))
+    }
+
     /// The readings saved on the meter itself, oldest first, as
     /// (name, (L*, a*, b*)).
     fn history(&self, py: Python<'_>) -> PyResult<Vec<(String, Triple)>> {
         let entries = self.with(py, linshang_ls372::Meter::history)?;
         Ok(entries.into_iter().map(|e| (e.name, (e.lab.l, e.lab.a, e.lab.b))).collect())
+    }
+
+    /// Call `function` with the `Reading` of each press of the meter's own
+    /// button, as soon as the meter sends it. It replaces an earlier function;
+    /// None ends the calls.
+    ///
+    /// The function runs in a thread of its own and may use the meter. If the
+    /// connection fails, `on_error` gets the exception, and no more calls follow.
+    #[pyo3(signature = (function, on_error=None))]
+    fn on_button(
+        &self,
+        py: Python<'_>,
+        function: Option<Py<PyAny>>,
+        on_error: Option<Py<PyAny>>,
+    ) -> PyResult<()> {
+        let Some(function) = function else {
+            return self.with(py, |m| {
+                m.stop_button();
+                Ok(())
+            });
+        };
+        let call = move |_: &linshang_ls372::Meter, press: linshang_ls372::Result<_>| {
+            // Not while Python is shutting down.
+            Python::try_attach(|py| {
+                let result = match (press, &on_error) {
+                    (Ok(reading), _) => function.call1(py, (Reading(reading),)),
+                    (Err(e), Some(on_error)) => on_error.call1(py, (to_py(e),)),
+                    (Err(e), None) => Err(to_py(e)),
+                };
+                if let Err(e) = result {
+                    e.write_unraisable(py, Some(function.bind(py)));
+                }
+            });
+        };
+        self.with(py, |m| {
+            m.on_button(call);
+            Ok(())
+        })
     }
 
     /// Wait for a measurement taken with the meter's own button, for at most
@@ -194,14 +258,21 @@ impl Meter {
         }
     }
 
-    /// Drop earlier button presses. Every command does this first.
+    /// Drop earlier button presses. Without a button function, every command
+    /// does this first.
     fn discard_pending(&self, py: Python<'_>) -> PyResult<()> {
         self.with(py, linshang_ls372::Meter::discard_pending)
     }
 
     /// Close the meter. Closing twice is fine.
     fn close(&self, py: Python<'_>) {
-        py.detach(|| *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None);
+        py.detach(|| {
+            let meter = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+            // The button function may still be running, and ask for the meter.
+            if let Some(meter) = meter {
+                meter.stop_button();
+            }
+        });
     }
 
     fn __enter__(this: Py<Self>) -> Py<Self> {

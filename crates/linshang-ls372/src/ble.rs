@@ -209,6 +209,10 @@ impl Transport for Ble {
         Ok(())
     }
 
+    fn event_fd(&self) -> Option<OwnedFd> {
+        self.notifications.try_clone().ok().map(Into::into)
+    }
+
     fn recv(&mut self, timeout: Duration) -> Result<Vec<u8>> {
         let io = |e: std::io::Error| Error::Io(format!("Bluetooth: {e}"));
         // A timeout of zero would mean none.

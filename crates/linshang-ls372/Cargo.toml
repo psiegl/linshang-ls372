@@ -23,6 +23,8 @@ hidapi = { version = "2.6", default-features = false, features = ["linux-native-
 # Bluetooth, through BlueZ's D-Bus interface; pure Rust, no libdbus.
 zbus = "5"
 serde = "1"
+# Sleeping until the meter sends something.
+rustix = { version = "1", features = ["event"] }
 
 [lints]
 workspace = true

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use linshang_ls372::{Error, HistoryEntry, Meter, Reading, Spectrum, wavelength};
+use linshang_ls372::{Error, HistoryEntry, Language, Meter, Reading, Settings, Spectrum, wavelength};
 use serde_json::{Map, Value, json};
 
 const UDEV_RULE: &str = include_str!("../70-ls372.rules");
@@ -58,6 +58,15 @@ enum Command {
     Spectrum,
     /// Show the readings saved on the meter itself
     History,
+    /// Show the meter's language and Auto Off, or change them
+    Settings {
+        /// Set the language of the meter's menu
+        #[arg(long, value_parser = ["chinese", "english", "turkish"])]
+        language: Option<String>,
+        /// Switch the meter off after 1 to 30 minutes without use, or never with `off`
+        #[arg(long, value_name = "MINUTES|off", value_parser = auto_off)]
+        auto_off: Option<AutoOff>,
+    },
     /// Print the udev rule that gives Linux users access to the meter
     UdevRule,
 }
@@ -111,6 +120,18 @@ impl Readings {
             }
         }
         shown
+    }
+}
+
+/// Minutes, or `None` for never.
+#[derive(Clone, Copy)]
+struct AutoOff(Option<u8>);
+
+fn auto_off(s: &str) -> Result<AutoOff, String> {
+    match s.parse() {
+        _ if s == "off" => Ok(AutoOff(None)),
+        Ok(minutes @ 1..=30) => Ok(AutoOff(Some(minutes))),
+        _ => Err("must be 1 to 30 minutes, or off".into()),
     }
 }
 
@@ -196,7 +217,7 @@ fn print_reading(
     shown: &[Show],
     first: bool,
     r: &Reading,
-    meter: &mut Meter,
+    meter: &Meter,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let spectrum = shown.contains(&Show::Spectrum).then(|| meter.spectrum()).transpose()?;
     match format {
@@ -219,6 +240,25 @@ fn print_reading(
         }
     }
     Ok(out.flush()?)
+}
+
+fn print_settings(out: &mut impl Write, format: Format, s: &Settings) -> io::Result<()> {
+    let Settings { language, auto_off, auto_off_minutes: minutes } = s;
+    match format {
+        Format::Json => {
+            let values = json!({
+                "language": language.to_string(),
+                "auto_off": auto_off,
+                "auto_off_minutes": minutes,
+            });
+            writeln!(out, "{values}")
+        }
+        Format::Csv => writeln!(out, "language,auto_off,auto_off_minutes\n{language},{auto_off},{minutes}"),
+        Format::Text => {
+            let state = if *auto_off { "on" } else { "off" };
+            writeln!(out, "Language  {language}\nAuto Off  {state}, {minutes} min")
+        }
+    }
 }
 
 fn print_history(out: &mut impl Write, format: Format, entries: &[HistoryEntry]) -> io::Result<()> {
@@ -281,7 +321,7 @@ fn pause(time: Duration) -> io::Result<()> {
     check_stop()
 }
 
-fn wait_button(meter: &mut Meter, timeout: Option<Duration>) -> Result<Reading, Box<dyn std::error::Error>> {
+fn wait_button(meter: &Meter, timeout: Option<Duration>) -> Result<Reading, Box<dyn std::error::Error>> {
     let start = Instant::now();
     loop {
         // In slices; no part of a reading gets lost between them.
@@ -325,7 +365,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     if cli.device.as_ref().is_some_and(|d| d == "ble" || d.starts_with("ble:")) {
         stop_in_order()?;
     }
-    let mut meter = match &cli.device {
+    let meter = match &cli.device {
         Some(path) => Meter::open_path(path)?,
         None => Meter::open()?,
     };
@@ -340,6 +380,15 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Command::Spectrum => print_spectrum(out, format, &meter.spectrum()?)?,
+        Command::Settings { language, auto_off } => {
+            if let Some(language) = language {
+                meter.set_language(language.parse::<Language>()?)?;
+            }
+            if let Some(AutoOff(minutes)) = auto_off {
+                meter.set_auto_off(minutes)?;
+            }
+            print_settings(out, format, &meter.settings()?)?;
+        }
         Command::History => {
             let entries = meter.history()?;
             print_history(out, format, &entries)?;
@@ -355,14 +404,14 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     pause(interval)?;
                 }
                 let r = meter.measure()?;
-                print_reading(out, format, &shown, i == 0, &r, &mut meter)?;
+                print_reading(out, format, &shown, i == 0, &r, &meter)?;
             }
         }
         Command::Wait { readings, timeout } => {
             let shown = readings.shown(format);
             for i in 0..readings.count {
-                let r = wait_button(&mut meter, timeout)?;
-                print_reading(out, format, &shown, i == 0, &r, &mut meter)?;
+                let r = wait_button(&meter, timeout)?;
+                print_reading(out, format, &shown, i == 0, &r, &meter)?;
             }
         }
     }

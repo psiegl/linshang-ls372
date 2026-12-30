@@ -1,7 +1,10 @@
 """Tests on the simulated meter; the package must be built with --features sim."""
 
 import _thread
+import queue
 import signal
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -37,6 +40,19 @@ class SimulatedMeter(unittest.TestCase):
         s = dict(zip(linshang_ls372.WAVELENGTHS, self.meter.spectrum(), strict=True))
         self.assertEqual((len(s), s[400], s[700]), (31, 26.2, 30.81))
 
+    def test_settings(self):
+        self.assertEqual(self.meter.settings(), {"language": "English", "auto_off": True, "auto_off_minutes": 15})
+        self.meter.set_language("turkish")
+        self.meter.set_auto_off(30)
+        self.assertEqual(self.meter.settings(), {"language": "Turkish", "auto_off": True, "auto_off_minutes": 30})
+        self.meter.set_auto_off(None)
+        self.assertFalse(self.meter.settings()["auto_off"])
+        for minutes in (0, 31, 257, -1):
+            with self.assertRaises(ValueError):
+                self.meter.set_auto_off(minutes)
+        with self.assertRaises(ValueError):
+            self.meter.set_language("klingon")
+
     def test_history(self):
         self.assertEqual(
             self.meter.history(), [("lab1white", (62.19, -3.62, -2.57)), ("lab1blue", (26.36, 0.19, -37.35))]
@@ -48,6 +64,40 @@ class SimulatedMeter(unittest.TestCase):
         self.assertEqual(self.meter.wait_button().lab[0], 62.19)
         with self.assertRaises(ValueError):
             self.meter.wait_button(timeout=-1)
+
+    def test_button_function(self):
+        seen = queue.Queue()
+        self.meter.on_button(lambda r: seen.put((r.lab[0], self.meter.spectrum()[0])))
+        self.assertEqual([seen.get(timeout=5), seen.get(timeout=5)], [(62.19, 26.2), (26.36, 14.46)])
+        with self.assertRaises(ValueError):
+            self.meter.wait_button()
+        self.meter.on_button(None)
+        while not seen.empty():
+            seen.get()
+        time.sleep(0.5)
+        self.assertTrue(seen.empty())
+
+    def test_failing_button_function(self):
+        seen = queue.Queue()
+        old, sys.unraisablehook = sys.unraisablehook, lambda u: seen.put(u.exc_type)
+        self.addCleanup(setattr, sys, "unraisablehook", old)
+        self.meter.on_button(lambda r: 1 / 0)
+        self.assertEqual([seen.get(timeout=5), seen.get(timeout=5)], [ZeroDivisionError] * 2)
+
+    def test_button_function_may_close_the_meter(self):
+        done = threading.Event()
+
+        def close(_):
+            self.meter.close()
+            done.set()
+
+        self.meter.on_button(close)
+        self.assertTrue(done.wait(5))
+
+    def test_exit_with_a_button_function(self):
+        code = "import linshang_ls372 as l, time; m = l.Meter('sim'); m.on_button(print); time.sleep(0.5)"
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=20)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "Reading(lab=(62.19, -3.62, -2.57))\n", ""))
 
     def test_ctrl_c_ends_a_wait(self):
         # Python skips its handler if it was started with SIGINT ignored.

@@ -9,7 +9,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use crate::protocol::{self, FN_DYNAMIC, FN_MEASURE, FN_MEMORY, FRAME_START};
+use crate::protocol::{self, FN_DYNAMIC, FN_MEASURE, FN_MEMORY, FN_WRITE, FRAME_START};
 use crate::{Result, Transport};
 
 /// Path that opens the simulated meter.
@@ -41,11 +41,18 @@ const SAMPLES: [Sample; 2] = [
 ];
 
 /// The simulated meter.
-#[derive(Default)]
 pub struct Sim {
     outbox: VecDeque<Vec<u8>>,
     measured: usize,
     idle: Duration,
+    settings: Vec<u8>,
+}
+
+impl Default for Sim {
+    fn default() -> Self {
+        let settings = [protocol::seal(vec![1, 0]), protocol::seal(vec![1, 15])].concat();
+        Sim { outbox: VecDeque::new(), measured: 0, idle: Duration::ZERO, settings }
+    }
 }
 
 impl Sim {
@@ -74,6 +81,7 @@ impl Sim {
                 bytes[at + i - start] = *b;
             }
         };
+        put(protocol::SETTINGS.0 as usize, &self.settings);
         // In the second area, as after deleting a reading.
         let area = protocol::HISTORY_AREAS[1] as usize;
         let (names, name_len) = protocol::HISTORY_NAMES;
@@ -91,6 +99,14 @@ impl Sim {
         head.extend(protocol::crc16(&readings).to_le_bytes());
         put(protocol::HISTORY_HEAD.0 as usize, &protocol::seal(head));
         self.reply([&request[..8], &bytes].concat());
+    }
+
+    fn write(&mut self, request: &[u8]) {
+        let address = u32::from_le_bytes([request[2], request[3], request[4], request[5]]);
+        let data = &request[8..request.len() - 2];
+        let at = (address - protocol::SETTINGS.0) as usize; // anywhere else is a bug
+        self.settings[at..at + data.len()].copy_from_slice(data);
+        self.reply(request[..8].to_vec());
     }
 
     fn dynamic(&mut self, sub: u16) {
@@ -120,6 +136,7 @@ impl Transport for Sim {
         match frame[1] {
             FN_MEASURE => self.measure(),
             FN_MEMORY => self.memory(frame),
+            FN_WRITE => self.write(frame),
             FN_DYNAMIC => self.dynamic(u16::from_le_bytes([frame[2], frame[3]])),
             _ => {}
         }
@@ -148,7 +165,7 @@ mod tests {
 
     #[test]
     fn whole_session() {
-        let mut m = Meter::open_path(PATH).unwrap();
+        let m = Meter::open_path(PATH).unwrap();
         assert_eq!(m.serial().unwrap(), 12_345_678);
         assert_eq!(m.firmware().unwrap(), 4.15);
         let white = m.measure().unwrap();
@@ -163,6 +180,21 @@ mod tests {
     }
 
     #[test]
+    fn settings() {
+        use crate::Language::{English, Turkish};
+        let m = Meter::open_path(PATH).unwrap();
+        let now = |change: &dyn Fn(&Meter) -> Result<()>| {
+            change(&m).unwrap();
+            let s = m.settings().unwrap();
+            (s.language, s.auto_off, s.auto_off_minutes)
+        };
+        assert_eq!(now(&|_| Ok(())), (English, true, 15));
+        assert_eq!(now(&|m| m.set_language(Turkish)), (Turkish, true, 15));
+        assert_eq!(now(&|m| m.set_auto_off(None)), (Turkish, false, 15));
+        assert_eq!(now(&|m| m.set_auto_off(Some(30))), (Turkish, true, 30));
+    }
+
+    #[test]
     fn history() {
         let entries = Meter::open_path(PATH).unwrap().history().unwrap();
         let seen: Vec<_> = entries.iter().map(|e| (e.name.as_str(), e.lab.l, e.lab.b)).collect();
@@ -171,7 +203,7 @@ mod tests {
 
     #[test]
     fn button() {
-        let mut m = Meter::open_path(PATH).unwrap();
+        let m = Meter::open_path(PATH).unwrap();
         assert!(matches!(m.wait_button(Some(Duration::from_millis(50))), Err(Error::Timeout)));
         assert_eq!(m.wait_button(None).unwrap().lab.l, 62.19);
     }

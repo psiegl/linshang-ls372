@@ -1,7 +1,6 @@
-use std::ffi::CString;
 use std::time::Duration;
 
-use hidapi::{HidApi, HidDevice, HidError};
+use hidapi::HidApi;
 
 use crate::protocol::{self, REPORT_LEN};
 use crate::{Error, PRODUCT_ID, Result, VENDOR_ID};
@@ -20,6 +19,14 @@ pub trait Transport: Send {
     /// 100 over Bluetooth. Nothing in the frame tells.
     fn hue_scale(&self) -> f64 {
         10.0
+    }
+
+    /// A copy of the file descriptor that becomes readable when the meter
+    /// sends something. With it, waiting for the button takes no processor
+    /// time; without it, [`recv`](Self::recv) is called 20 times a second.
+    #[cfg(target_os = "linux")]
+    fn event_fd(&self) -> Option<std::os::fd::OwnedFd> {
+        None
     }
 }
 
@@ -48,43 +55,96 @@ pub fn list() -> Result<Vec<DeviceInfo>> {
     Ok(found)
 }
 
-/// The USB connection, over the operating system's HID driver.
-pub(crate) struct Usb(HidDevice);
+#[cfg(not(target_os = "linux"))]
+pub(crate) use other::Usb;
 
+/// The USB connection, over the kernel's hidraw driver. hidapi would do, but
+/// it does not give away its file descriptor.
+#[cfg(target_os = "linux")]
+pub(crate) struct Usb(std::fs::File);
+
+#[cfg(target_os = "linux")]
 impl Usb {
     pub(crate) fn open(path: &str) -> Result<Self> {
-        let open = |e: &dyn std::fmt::Display| Error::Open(e.to_string());
-        let cpath = CString::new(path).map_err(|e| open(&e))?;
-        let api = HidApi::new().map_err(|e| open(&e))?;
-        api.open_path(&cpath).map(Usb).map_err(|e| open(&e))
+        let file = std::fs::File::options().read(true).write(true).open(path);
+        file.map(Usb).map_err(|e| Error::Open(format!("{path}: {e}")))
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Transport for Usb {
     fn send(&mut self, frame: &[u8]) -> Result<()> {
-        for report in protocol::to_reports(frame) {
-            match self.0.write(&report) {
-                // Windows may report a longer, padded length.
-                Ok(n) if n >= REPORT_LEN => {}
-                Ok(n) => return Err(Error::Io(format!("sent only {n} of {REPORT_LEN} bytes"))),
-                Err(e) => return Err(Error::Io(e.to_string())),
-            }
-        }
-        Ok(())
+        use std::io::Write;
+        // The driver takes a report whole or not at all.
+        protocol::to_reports(frame)
+            .try_for_each(|report| self.0.write_all(&report))
+            .map_err(|e| Error::Io(e.to_string()))
     }
 
     fn recv(&mut self, timeout: Duration) -> Result<Vec<u8>> {
-        // Round up, so that a short rest does not become a busy loop.
-        let ms = timeout.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32;
+        use std::io::Read;
+        if !crate::event::readable(&[&self.0], Some(timeout)).map_err(|e| Error::Io(e.to_string()))? {
+            return Ok(Vec::new());
+        }
         let mut report = [0; REPORT_LEN];
-        match self.0.read_timeout(&mut report, ms) {
-            Ok(0) => Ok(Vec::new()),
+        match self.0.read(&mut report) {
             Ok(n) => protocol::from_report(&report[..n]).map(<[u8]>::to_vec),
-            // A signal handler ran; the caller waits on if time is left.
-            Err(HidError::IoError { error }) if error.kind() == std::io::ErrorKind::Interrupted => {
-                Ok(Vec::new())
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Ok(Vec::new()),
             Err(e) => Err(Error::Io(e.to_string())),
+        }
+    }
+
+    fn event_fd(&self) -> Option<std::os::fd::OwnedFd> {
+        self.0.try_clone().ok().map(Into::into)
+    }
+}
+
+/// USB over the HID driver of any other system.
+#[cfg(not(target_os = "linux"))]
+mod other {
+    use std::ffi::CString;
+
+    use hidapi::{HidDevice, HidError};
+
+    use super::*;
+
+    pub(crate) struct Usb(HidDevice);
+
+    impl Usb {
+        pub(crate) fn open(path: &str) -> Result<Self> {
+            let open = |e: &dyn std::fmt::Display| Error::Open(e.to_string());
+            let cpath = CString::new(path).map_err(|e| open(&e))?;
+            let api = HidApi::new().map_err(|e| open(&e))?;
+            api.open_path(&cpath).map(Usb).map_err(|e| open(&e))
+        }
+    }
+
+    impl Transport for Usb {
+        fn send(&mut self, frame: &[u8]) -> Result<()> {
+            for report in protocol::to_reports(frame) {
+                match self.0.write(&report) {
+                    // Windows may report a longer, padded length.
+                    Ok(n) if n >= REPORT_LEN => {}
+                    Ok(n) => return Err(Error::Io(format!("sent only {n} of {REPORT_LEN} bytes"))),
+                    Err(e) => return Err(Error::Io(e.to_string())),
+                }
+            }
+            Ok(())
+        }
+
+        fn recv(&mut self, timeout: Duration) -> Result<Vec<u8>> {
+            // Round up, so that a short rest does not become a busy loop.
+            let ms = timeout.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32;
+            let mut report = [0; REPORT_LEN];
+            match self.0.read_timeout(&mut report, ms) {
+                Ok(0) => Ok(Vec::new()),
+                Ok(n) => protocol::from_report(&report[..n]).map(<[u8]>::to_vec),
+                // A signal handler ran; the caller waits on if time is left.
+                Err(HidError::IoError { error }) if error.kind() == std::io::ErrorKind::Interrupted => {
+                    Ok(Vec::new())
+                }
+                Err(e) => Err(Error::Io(e.to_string())),
+            }
         }
     }
 }
