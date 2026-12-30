@@ -11,6 +11,20 @@ The meter computes the colours itself, for D50 and the 2° observer. It has 45/0
 
 This is an independent project, not affiliated with Linshang. It is tested with a real meter on Linux, over USB and Bluetooth. Over USB, it may also work on Windows and macOS, but nobody has tried.
 
+## Install
+
+The [releases](https://github.com/psiegl/linshang-ls372/releases) have packages for Linux on x86-64 and 64-bit ARM (`aarch64`), such as the Raspberry Pi:
+
+- `linshang-ls372-…-linux-….tar.gz` contains the program `ls372`, the C library and its header. Unpack it, and copy `ls372` to a folder on your `PATH`, for example with `sudo install ls372 /usr/local/bin`.
+- `linshang_ls372-….whl` is the Python package: `pip install` followed by the file's name.
+
+On Linux, give your user access to the meter, then plug it in again:
+
+```
+ls372 udev-rule | sudo tee /etc/udev/rules.d/70-ls372.rules
+sudo udevadm control --reload
+```
+
 ## Build
 
 ```
@@ -27,13 +41,6 @@ needs Rust 1.85, a C compiler and Python 3.10 or newer, and builds everything in
 | `crates/linshang-ls372-python` | `lib_linshang_ls372.so`, the native part of the Python package |
 
 `cargo install --path crates/linshang-ls372-cli` installs the program.
-
-On Linux, give your user access to the meter, then plug it in again:
-
-```
-ls372 udev-rule | sudo tee /etc/udev/rules.d/70-ls372.rules
-sudo udevadm control --reload
-```
 
 ## Command line
 

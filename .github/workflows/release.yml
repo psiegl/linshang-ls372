@@ -1,0 +1,57 @@
+# Builds the packages. A tag such as v0.1.0 also publishes them as a release,
+# with the notes from CHANGELOG.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: [main]
+    paths: [.github/workflows/release.yml, package.sh]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        # The older Ubuntu, so that the packages run on older systems, too.
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pip install "maturin[patchelf]>=1.9,<2"
+      - run: ./package.sh
+      - run: pip install dist/*.whl && python -c "import linshang_ls372 as l; print(l.__version__, l.list_meters())"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -qx "version = \"$version\"" Cargo.toml
+          awk -v v="## $version" '/^## /{on = ($0 == v); next} on' CHANGELOG.md > notes.md
+          grep -q . notes.md
+          (cd dist && sha256sum * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "linshang-ls372 $version" --notes-file notes.md
