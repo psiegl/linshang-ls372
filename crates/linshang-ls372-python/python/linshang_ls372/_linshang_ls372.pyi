@@ -47,6 +47,18 @@ class Meter:
     def __init__(self, path: str | None = None) -> None: ...
     def serial(self) -> int: ...
     def firmware(self) -> float: ...
+    def battery(self) -> float:
+        """The battery's voltage: about 4.1 when full and 3.7 when empty."""
+    def error_code(self) -> int:
+        """The meter's own error code; 0 means that all is well."""
+    def calibrate(self) -> None:
+        """Calibrate the meter to white. It must stand on its closed white cap.
+
+        On anything else, all later readings are wrong until the next proper
+        calibration. The library can't check that. Later readings may differ
+        slightly from earlier ones. Raises MeterError if the meter reports a
+        failure.
+        """
     def measure(self) -> Reading:
         """Take a measurement."""
     def spectrum(self) -> list[float]:

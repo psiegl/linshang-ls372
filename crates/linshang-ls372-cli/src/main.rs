@@ -36,7 +36,7 @@ enum Format {
 enum Command {
     /// List the meters connected over USB
     List,
-    /// Show serial number and firmware version
+    /// Show serial number, firmware version, battery and status
     Info,
     /// Take measurements
     Measure {
@@ -66,6 +66,12 @@ enum Command {
         /// Switch the meter off after 1 to 30 minutes without use, or never with `off`
         #[arg(long, value_name = "MINUTES|off", value_parser = auto_off)]
         auto_off: Option<AutoOff>,
+    },
+    /// Calibrate the meter to white; it must stand on its closed white cap
+    Calibrate {
+        /// Don't ask whether the meter is on its white cap
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Print the udev rule that gives Linux users access to the meter
     UdevRule,
@@ -333,6 +339,21 @@ fn wait_button(meter: &Meter, timeout: Option<Duration>) -> Result<Reading, Box<
     }
 }
 
+/// Asks before a calibration; anything but yes means no.
+fn confirm_calibration() -> Result<(), Box<dyn std::error::Error>> {
+    eprint!(
+        "The meter must stand on its white cap, clean and closed. On anything else, all\n\
+         later readings are wrong until the next proper calibration.\n\
+         Is it on its white cap? [y/N] "
+    );
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    match answer.trim().to_lowercase().as_str() {
+        "y" | "yes" => Ok(()),
+        _ => Err("not calibrated".into()),
+    }
+}
+
 fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     let out = &mut io::stdout().lock();
     let format = cli.format;
@@ -361,6 +382,10 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         _ => {}
     }
 
+    if let Command::Calibrate { yes: false } = cli.command {
+        confirm_calibration()?;
+    }
+
     #[cfg(unix)]
     if cli.device.as_ref().is_some_and(|d| d == "ble" || d.starts_with("ble:")) {
         stop_in_order()?;
@@ -373,11 +398,33 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::List | Command::UdevRule => unreachable!("handled above"),
         Command::Info => {
             let (serial, firmware) = (meter.serial()?, meter.firmware()?);
+            let (battery, code) = (meter.battery()?, meter.error_code()?);
             match format {
-                Format::Json => writeln!(out, "{}", json!({ "serial": serial, "firmware": firmware }))?,
-                Format::Csv => writeln!(out, "serial,firmware\n{serial},{firmware:.2}")?,
-                Format::Text => writeln!(out, "serial    {serial}\nfirmware  {firmware:.2}")?,
+                Format::Json => {
+                    let values = json!({
+                        "serial": serial,
+                        "firmware": firmware,
+                        "battery_volts": battery,
+                        "error_code": code,
+                    });
+                    writeln!(out, "{values}")?;
+                }
+                Format::Csv => writeln!(
+                    out,
+                    "serial,firmware,battery_volts,error_code\n{serial},{firmware:.2},{battery:.1},{code}"
+                )?,
+                Format::Text => {
+                    let status = if code == 0 { "ok".into() } else { format!("error {code}") };
+                    writeln!(
+                        out,
+                        "serial    {serial}\nfirmware  {firmware:.2}\nbattery   {battery:.1} V\nstatus    {status}"
+                    )?;
+                }
             }
+        }
+        Command::Calibrate { .. } => {
+            meter.calibrate()?;
+            eprintln!("Calibrated.");
         }
         Command::Spectrum => print_spectrum(out, format, &meter.spectrum()?)?,
         Command::Settings { language, auto_off } => {

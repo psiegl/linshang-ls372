@@ -31,6 +31,9 @@ A frame starts with `0xAB` and a function code. It ends with a CRC16/Modbus of e
 | Identity | `AB 20`, sub 5, count 18 | 26 |
 | Firmware version | `AB 20`, sub 12, count 2 | 10 |
 | Spectrum of the last measurement | `AB 20`, sub 73, count 62 | 70 |
+| Battery | `AB 20`, sub 11, count 2 | 10 |
+| Error code | `AB 20`, sub 14, count 2 | 10 |
+| Calibrate | `AB 20`, sub 46, count 2 | 10 |
 | Measure | `AB 44`, address 0, count 54 | 64 |
 | Read memory | `AB 40`, address, count | count + 10 |
 
@@ -46,6 +49,9 @@ Lengths include the CRC. Offsets count from the frame's first byte.
 |---|---|---|
 | Identity | 8 | serial number, 32 bits |
 | Firmware version | 6 | version × 100, 16 bits |
+| Battery | 6 | volts × 10, 16 bits; the vendor's app shows 4.1 V as 100 % and 3.7 V as 0 % |
+| Error code | 6 | 16 bits, 0 if all is well |
+| Calibrate | 6 | 16 bits, 0 if it succeeded |
 | Spectrum | 6 | 31 × 16 bits: reflectance in % × 100, 400 to 700 nm in steps of 10 nm |
 | Measurement | 8 | 6 × 16 bits signed: L\*, a\*, b\*, L\*, u\*, v\*, each × 100 |
 | | 20 | 6 × 16 bits unsigned: L\* × 100, C\* × 100, h × 10 (Bluetooth: × 100), Y × 100, x × 10000, y × 10000 |
@@ -94,7 +100,11 @@ On a real meter, this changed nothing else in the memory from `0x0000` to `0x10F
 
 Found by calibrating a meter three times from its menu: each time, only this block changed in the 45 KB of memory that were compared. The numbers of the three calibrations differed by at most 0.1 %.
 
-They are probably what the sensor reads on the white tile, one number per channel, by which the meter divides later measurements; this is a guess. No command is known that starts a calibration or reads the sensor's raw values. This library does not write here.
+The command `AB 20 2E 00 02 00 90 4F` calibrates, too. The vendor's Android app LScolor 1.6.2 sends it. Tried once, over Bluetooth, with the meter on its white cap: the answer `AB 20 2E 00 02 00 00 00 2D F4` came after 1.3 s, and again only this block changed. The commands for battery and error code are from the same app.
+
+On its white cap, the meter showed the same colour before and after each calibration, although the numbers changed by up to 0.6 %. So the cap does not show whether readings have shifted.
+
+The numbers are probably what the sensor reads on the white tile, one number per channel, by which the meter divides later measurements; this is a guess. No command is known that reads the sensor's raw values. This library does not write here.
 
 A reset from the menu changed nothing in the same memory: settings, calibration and saved readings stayed.
 

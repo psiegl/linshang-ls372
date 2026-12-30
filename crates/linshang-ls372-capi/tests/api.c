@@ -43,6 +43,9 @@ int main(void)
     CHECK(ls372_measure(m, NULL) == LS372_ERR_ARGUMENT);
     CHECK(ls372_serial(m, &serial) == LS372_OK && serial == 12345678);
     CHECK(ls372_firmware(m, &version) == LS372_OK && version == 4.15);
+    CHECK(ls372_battery(m, &version) == LS372_OK && version == 4.1);
+    CHECK(ls372_error_code(m, &serial) == LS372_OK && serial == 0);
+    CHECK(ls372_calibrate(m) == LS372_OK && ls372_calibrate(NULL) == LS372_ERR_ARGUMENT);
     CHECK(ls372_measure(m, &r) == LS372_OK);
     CHECK(r.lab[0] == 62.19 && r.lab[1] == -3.62 && r.lab[2] == -2.57);
     CHECK(r.luv[1] == 2.74 && r.lch[2] == 215.3);
@@ -92,7 +95,8 @@ int main(void)
         CHECK(ls372_on_button(m, pressed, &p) == LS372_OK); /* closing ends it */
     }
     ls372_close(m);
-    CHECK(ls372_open("sim:lost", &m) == LS372_OK && ls372_measure(m, &r) == LS372_OK);
+    CHECK(ls372_open("sim:lost", &m) == LS372_OK && ls372_calibrate(m) == LS372_ERR_CALIBRATION);
+    CHECK(ls372_measure(m, &r) == LS372_OK);
     CHECK(ls372_wait_button(m, -1, &r) == LS372_ERR_DISCONNECTED && strstr(ls372_last_error(), "lost"));
     ls372_close(m);
     ls372_close(NULL);

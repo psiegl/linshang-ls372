@@ -22,6 +22,7 @@ pub enum Status {
     Refused = 7,
     OutOfStep = 8,
     Disconnected = 9,
+    Calibration = 10,
 }
 
 /// `ls372_reading`
@@ -106,6 +107,7 @@ fn fail_with(e: &Error) -> Status {
         Error::Refused(_) => Status::Refused,
         Error::OutOfStep => Status::OutOfStep,
         Error::Disconnected => Status::Disconnected,
+        Error::Calibration(_) => Status::Calibration,
         Error::Invalid(_) => Status::Argument,
         _ => Status::Io,
     };
@@ -190,6 +192,31 @@ pub unsafe extern "C" fn ls372_serial(meter: *mut Meter, serial: *mut u32) -> St
 pub unsafe extern "C" fn ls372_firmware(meter: *mut Meter, version: *mut f64) -> Status {
     // SAFETY: passed on to the caller.
     unsafe { store(meter, version, Meter::firmware) }
+}
+
+/// # Safety
+/// `meter` must be NULL or from `ls372_open`, `volts` NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ls372_battery(meter: *mut Meter, volts: *mut f64) -> Status {
+    // SAFETY: passed on to the caller.
+    unsafe { store(meter, volts, Meter::battery) }
+}
+
+/// # Safety
+/// `meter` must be NULL or from `ls372_open`, `code` NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ls372_error_code(meter: *mut Meter, code: *mut u32) -> Status {
+    // SAFETY: passed on to the caller.
+    unsafe { store(meter, code, Meter::error_code) }
+}
+
+/// # Safety
+/// `meter` must be NULL or from `ls372_open`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ls372_calibrate(meter: *mut Meter) -> Status {
+    let mut nothing = ();
+    // SAFETY: passed on to the caller; `nothing` is writable.
+    unsafe { store(meter, &mut nothing, Meter::calibrate) }
 }
 
 /// # Safety

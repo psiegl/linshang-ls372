@@ -20,6 +20,9 @@ pub(crate) const FN_WRITE: u8 = 0x70;
 pub(crate) const SUB_IDENTITY: u16 = 5;
 pub(crate) const SUB_FIRMWARE: u16 = 12;
 pub(crate) const SUB_SPECTRUM: u16 = 0x49;
+pub(crate) const SUB_BATTERY: u16 = 11;
+pub(crate) const SUB_ERROR_CODE: u16 = 14;
+pub(crate) const SUB_CALIBRATE: u16 = 0x2E;
 
 /// A command frame and the length of the reply it gets.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +62,21 @@ pub fn identity() -> Command {
 /// Asks for the firmware version.
 pub fn firmware() -> Command {
     dynamic_read(SUB_FIRMWARE, 2, 10)
+}
+
+/// Asks for the battery's voltage.
+pub fn battery() -> Command {
+    dynamic_read(SUB_BATTERY, 2, 10)
+}
+
+/// Asks for the meter's error code.
+pub fn error_code() -> Command {
+    dynamic_read(SUB_ERROR_CODE, 2, 10)
+}
+
+/// Starts a white calibration, although it looks like a read.
+pub fn calibrate() -> Command {
+    dynamic_read(SUB_CALIBRATE, 2, 10)
 }
 
 /// Asks for the spectrum of the last measurement.
@@ -208,7 +226,7 @@ pub fn check(frame: &[u8], len: usize) -> Result<()> {
 pub(crate) fn split_frame(rx: &mut Vec<u8>) -> Result<Option<Vec<u8>>> {
     let known = |sub| match sub {
         SUB_IDENTITY => Some(identity().reply_len),
-        SUB_FIRMWARE => Some(firmware().reply_len),
+        SUB_FIRMWARE | SUB_BATTERY | SUB_ERROR_CODE | SUB_CALIBRATE => Some(firmware().reply_len),
         SUB_SPECTRUM => Some(spectrum().reply_len),
         _ => None,
     };
@@ -260,6 +278,13 @@ pub fn parse_firmware(r: &[u8]) -> Result<f64> {
     Ok(f64::from(u16_at(r, 6)) / 100.0)
 }
 
+/// The number in the reply to [`battery`] (volts × 10), [`error_code`] or
+/// [`calibrate`]; for the last two, 0 means that all is well.
+pub fn parse_number(r: &[u8]) -> Result<u16> {
+    check(r, battery().reply_len)?;
+    Ok(u16_at(r, 6))
+}
+
 /// The reading in a reply to [`measure`] or in a frame sent by the button;
 /// for `hue_scale` see [`Transport::hue_scale`](crate::Transport::hue_scale).
 pub fn parse_measurement(r: &[u8], hue_scale: f64) -> Result<Reading> {
@@ -305,6 +330,20 @@ mod tests {
         ] {
             assert_eq!(cmd.frame[..6], body);
             check(&cmd.frame, 8).unwrap();
+        }
+    }
+
+    #[test]
+    fn answers_of_a_real_meter() {
+        assert_eq!(calibrate().frame, [0xAB, 0x20, 0x2E, 0, 2, 0, 0x90, 0x4F]);
+        for (command, answer, number) in [
+            (battery(), [0xAB, 0x20, 0x0B, 0, 2, 0, 0x29, 0, 0x35, 0x51], 41),
+            (error_code(), [0xAB, 0x20, 0x0E, 0, 2, 0, 0, 0, 0x2A, 0x94], 0),
+            (calibrate(), [0xAB, 0x20, 0x2E, 0, 2, 0, 0, 0, 0x2D, 0xF4], 0),
+        ] {
+            assert_eq!(split_frame(&mut answer.to_vec()).unwrap().unwrap(), answer);
+            assert!(answers(&answer, &command.frame));
+            assert_eq!(parse_number(&answer).unwrap(), number);
         }
     }
 

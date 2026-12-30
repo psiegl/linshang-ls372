@@ -1,6 +1,7 @@
 //! Runs the program against the simulated meter.
 
-use std::process::{Command, Output};
+use std::io::Write;
+use std::process::{Command, Output, Stdio};
 
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ls372")).args(["--device", "sim"]).args(args).output().unwrap()
@@ -14,8 +15,38 @@ fn stdout(args: &[&str]) -> String {
 
 #[test]
 fn info() {
-    assert_eq!(stdout(&["info"]), "serial    12345678\nfirmware  4.15\n");
-    assert_eq!(stdout(&["-f", "json", "info"]), "{\"serial\":12345678,\"firmware\":4.15}\n");
+    let text = "serial    12345678\nfirmware  4.15\nbattery   4.1 V\nstatus    ok\n";
+    assert_eq!(stdout(&["info"]), text);
+    let json = "{\"serial\":12345678,\"firmware\":4.15,\"battery_volts\":4.1,\"error_code\":0}\n";
+    assert_eq!(stdout(&["-f", "json", "info"]), json);
+    let csv = "serial,firmware,battery_volts,error_code\n12345678,4.15,4.1,0\n";
+    assert_eq!(stdout(&["-f", "csv", "info"]), csv);
+}
+
+#[test]
+fn calibrate_only_after_a_yes() {
+    let run = |device: &str, args: &[&str], answer: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ls372"))
+            .args(["--device", device, "calibrate"])
+            .args(args)
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // With --yes, the program may end without reading.
+        let _ = child.stdin.take().unwrap().write_all(answer.as_bytes());
+        let out = child.wait_with_output().unwrap();
+        (out.status.success(), String::from_utf8(out.stderr).unwrap())
+    };
+    for answer in ["", "\n", "n\n", "maybe\n"] {
+        let (done, message) = run("sim", &[], answer);
+        assert!(!done && message.contains("white cap") && message.ends_with("not calibrated\n"), "{message}");
+    }
+    let (done, message) = run("sim", &[], "y\n");
+    assert!(done && message.ends_with("Calibrated.\n"), "{message}");
+    assert_eq!(run("sim", &["--yes"], ""), (true, "Calibrated.\n".into()));
+    let (done, message) = run("sim:lost", &["--yes"], "");
+    assert!(!done && message.contains("calibration failed (code 1)"), "{message}");
 }
 
 #[test]

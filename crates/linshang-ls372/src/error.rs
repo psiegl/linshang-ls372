@@ -28,6 +28,9 @@ pub enum Error {
     OutOfStep,
     /// The meter can't be set to this value.
     Invalid(String),
+    /// The calibration failed, with this code from the meter. Perhaps it is not
+    /// on its white cap, or the cap is dirty.
+    Calibration(u16),
     /// The meter confirmed a new setting, but still has another value.
     NotStored,
     /// The meter's answer has a wrong length, start byte or CRC.
@@ -48,6 +51,10 @@ impl fmt::Display for Error {
                 "the meter's answers lag behind, so readings could be old ones; unplug the USB cable and plug it in again"
             ),
             Error::Invalid(e) => write!(f, "{e}"),
+            Error::Calibration(code) => write!(
+                f,
+                "the calibration failed (code {code}); check that the white cap is clean and closed"
+            ),
             Error::NotStored => write!(f, "the meter did not store the new setting"),
             Error::BadReply(bytes) => {
                 write!(f, "bad reply from the meter:")?;

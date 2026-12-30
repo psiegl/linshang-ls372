@@ -39,7 +39,7 @@ sudo udevadm control --reload
 
 ```
 ls372 list                       connected meters
-ls372 info                       serial number and firmware version
+ls372 info                       serial number, firmware version, battery and status
 ls372 measure -n 3 --spectrum    three measurements with their spectra
 ls372 measure --show lab,rgb     only these values, in this order
 ls372 wait -n 10                 ten measurements with the meter's own button
@@ -47,11 +47,14 @@ ls372 spectrum                   spectrum of the last measurement
 ls372 history                    readings saved on the meter itself
 ls372 settings                   language and Auto Off, as set on the meter
 ls372 settings --auto-off 30     change them; also --auto-off off, --language english
+ls372 calibrate                  calibrate to white, on the meter's white cap
 ```
 
 `--show` takes any of `lab`, `luv`, `lch`, `xyz`, `yxy`, `rgb` and `spectrum`, for `measure` and `wait`. The meter sends all of them but XYZ, which is calculated from Y, x, y.
 
 `--format json` prints one JSON object per measurement, `--format csv` a table. `--device` chooses between several meters.
+
+`ls372 calibrate` does the same as the calibration in the meter's menu. The meter must stand on its white cap, clean and closed: on anything else, all later readings are wrong until the next proper calibration. The program asks first; `--yes` skips the question. Later readings can differ slightly from earlier ones, so don't calibrate in the middle of a series.
 
 The meter saves a reading only with its own save button, which it shows only while the USB cable is unplugged. It keeps the name and L\*a\*b\*, but no spectrum. To keep readings on the computer, use for example `ls372 -f csv measure >> readings.csv`.
 

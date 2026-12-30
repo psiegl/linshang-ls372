@@ -20,6 +20,12 @@ class SimulatedMeter(unittest.TestCase):
     def test_identity(self):
         self.assertEqual(self.meter.serial(), 12345678)
         self.assertEqual(self.meter.firmware(), 4.15)
+        self.assertEqual((self.meter.battery(), self.meter.error_code()), (4.1, 0))
+
+    def test_calibrate(self):
+        self.assertIsNone(self.meter.calibrate())
+        with linshang_ls372.Meter("sim:lost") as meter, self.assertRaisesRegex(OSError, "calibration failed"):
+            meter.calibrate()
 
     def test_measure(self):
         r = self.meter.measure()

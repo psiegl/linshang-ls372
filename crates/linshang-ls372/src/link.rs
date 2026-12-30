@@ -49,6 +49,22 @@ impl Link {
         protocol::parse_firmware(&self.query(&protocol::firmware(), Duration::from_secs(6))?)
     }
 
+    pub fn battery(&mut self) -> Result<f64> {
+        let tenths = protocol::parse_number(&self.query(&protocol::battery(), Duration::from_secs(6))?)?;
+        Ok(f64::from(tenths) / 10.0)
+    }
+
+    pub fn error_code(&mut self) -> Result<u16> {
+        protocol::parse_number(&self.query(&protocol::error_code(), Duration::from_secs(6))?)
+    }
+
+    pub fn calibrate(&mut self) -> Result<()> {
+        match protocol::parse_number(&self.query(&protocol::calibrate(), Duration::from_secs(15))?)? {
+            0 => Ok(()),
+            code => Err(Error::Calibration(code)),
+        }
+    }
+
     pub fn measure(&mut self) -> Result<Reading> {
         let reply = self.query(&protocol::measure(), Duration::from_secs(10))?;
         protocol::parse_measurement(&reply, self.transport.hue_scale())

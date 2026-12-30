@@ -127,6 +127,10 @@ impl Sim {
                 body[8..12].copy_from_slice(&12_345_678u32.to_le_bytes());
             }
             protocol::SUB_FIRMWARE => body.extend(415u16.to_le_bytes()),
+            protocol::SUB_BATTERY => body.extend(41u16.to_le_bytes()),
+            protocol::SUB_ERROR_CODE => body.extend([0, 0]),
+            // The one whose connection gets lost can't calibrate either.
+            protocol::SUB_CALIBRATE => body.extend([self.gets_lost.into(), 0]),
             protocol::SUB_SPECTRUM => {
                 let last = &SAMPLES[self.measured.saturating_sub(1) % 2];
                 body.extend(last.spectrum.iter().flat_map(|v| v.to_le_bytes()));
@@ -179,6 +183,8 @@ mod tests {
         let m = Meter::open_path(PATH).unwrap();
         assert_eq!(m.serial().unwrap(), 12_345_678);
         assert_eq!(m.firmware().unwrap(), 4.15);
+        assert_eq!((m.battery().unwrap(), m.error_code().unwrap()), (4.1, 0));
+        m.calibrate().unwrap();
         let white = m.measure().unwrap();
         assert_eq!((white.lab.l, white.lab.a, white.lab.b), (62.19, -3.62, -2.57));
         assert_eq!((white.lch.c, white.lch.h), (4.42, 215.3));
@@ -208,6 +214,7 @@ mod tests {
     #[test]
     fn lost_connection() {
         let m = Meter::open_path(LOST_PATH).unwrap();
+        assert!(matches!(m.calibrate(), Err(Error::Calibration(1))));
         assert_eq!(m.measure().unwrap().lab.l, 62.19);
         assert!(matches!(m.wait_button(None), Err(Error::Disconnected)));
         assert!(matches!(m.serial(), Err(Error::Disconnected)));

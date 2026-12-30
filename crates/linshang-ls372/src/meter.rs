@@ -120,6 +120,26 @@ impl Meter {
         self.link().firmware()
     }
 
+    /// The battery's voltage: about 4.1 when full and 3.7 when empty.
+    pub fn battery(&self) -> Result<f64> {
+        self.link().battery()
+    }
+
+    /// The meter's own error code; 0 means that all is well.
+    pub fn error_code(&self) -> Result<u16> {
+        self.link().error_code()
+    }
+
+    /// Calibrates the meter to white. **It must stand on its closed white cap:**
+    /// on anything else, all later readings are wrong until the next proper
+    /// calibration. The library can't check that.
+    ///
+    /// Later readings may differ slightly from earlier ones. It takes about a
+    /// second.
+    pub fn calibrate(&self) -> Result<()> {
+        self.link().calibrate()
+    }
+
     /// Takes a measurement. The lamp flashes; it takes about a second.
     pub fn measure(&self) -> Result<Reading> {
         self.link().measure()

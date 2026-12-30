@@ -158,6 +158,23 @@ impl Meter {
         self.with(py, linshang_ls372::Meter::firmware)
     }
 
+    /// The battery's voltage: about 4.1 when full and 3.7 when empty.
+    fn battery(&self, py: Python<'_>) -> PyResult<f64> {
+        self.with(py, linshang_ls372::Meter::battery)
+    }
+
+    /// The meter's own error code; 0 means that all is well.
+    fn error_code(&self, py: Python<'_>) -> PyResult<u16> {
+        self.with(py, linshang_ls372::Meter::error_code)
+    }
+
+    /// Calibrate the meter to white. It must stand on its closed white cap: on
+    /// anything else, all later readings are wrong until the next proper
+    /// calibration.
+    fn calibrate(&self, py: Python<'_>) -> PyResult<()> {
+        self.with(py, linshang_ls372::Meter::calibrate)
+    }
+
     /// Take a measurement.
     fn measure(&self, py: Python<'_>) -> PyResult<Reading> {
         self.with(py, linshang_ls372::Meter::measure).map(Reading)

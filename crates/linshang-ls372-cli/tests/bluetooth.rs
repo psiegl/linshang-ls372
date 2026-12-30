@@ -258,7 +258,7 @@ fn info_and_button() {
     let fake = Fake::new();
     fake.state.lock().unwrap().busy = 3;
     let out = fake.run(&["-d", "ble", "info"]);
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "serial    12345678\nfirmware  4.15\n");
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("serial    12345678\nfirmware  4.15\n"));
     fake.state.lock().unwrap().press = true;
     let out = fake.run(&["-d", "ble", "wait", "--show", "rgb"]);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "#8E989B\n");

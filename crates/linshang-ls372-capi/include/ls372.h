@@ -40,7 +40,8 @@ typedef enum ls372_status {
     /* The connection ended: Bluetooth or the meter was switched off, it went out
      * of reach, or the USB cable was unplugged. Close the meter and open it again
      * to go on. Outside Linux, USB gives LS372_ERR_IO instead. */
-    LS372_ERR_DISCONNECTED = 9
+    LS372_ERR_DISCONNECTED = 9,
+    LS372_ERR_CALIBRATION = 10 /* the calibration failed; is the white cap clean and closed? */
 } ls372_status;
 
 typedef struct ls372_meter ls372_meter;
@@ -68,6 +69,18 @@ ls372_status ls372_serial(ls372_meter *meter, uint32_t *serial);
 
 /* The firmware version, for example 4.15. */
 ls372_status ls372_firmware(ls372_meter *meter, double *version);
+
+/* The battery's voltage: about 4.1 when full and 3.7 when empty. */
+ls372_status ls372_battery(ls372_meter *meter, double *volts);
+
+/* The meter's own error code; 0 means that all is well. */
+ls372_status ls372_error_code(ls372_meter *meter, uint32_t *code);
+
+/* Calibrates the meter to white. It must stand on its closed white cap: on
+ * anything else, all later readings are wrong until the next proper
+ * calibration. The library can't check that. Later readings may differ slightly
+ * from earlier ones. */
+ls372_status ls372_calibrate(ls372_meter *meter);
 
 /* Takes a measurement. */
 ls372_status ls372_measure(ls372_meter *meter, ls372_reading *reading);
