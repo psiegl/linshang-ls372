@@ -50,6 +50,18 @@ ls372 settings --auto-off 30     change them; also --auto-off off, --language en
 ls372 calibrate                  calibrate to white, on the meter's white cap
 ```
 
+`ls372 info` shows battery and status:
+
+```
+$ ls372 info
+serial    12345678
+firmware  4.15
+battery   4.1 V
+status    ok
+```
+
+The battery has about 4.1 V when full and 3.7 V when empty. The status is `ok`, or the meter's own error number.
+
 `--show` takes any of `lab`, `luv`, `lch`, `xyz`, `yxy`, `rgb` and `spectrum`, for `measure` and `wait`. The meter sends all of them but XYZ, which is calculated from Y, x, y.
 
 `--format json` prints one JSON object per measurement, `--format csv` a table. `--device` chooses between several meters.
@@ -70,6 +82,21 @@ Over Bluetooth, the meter refuses to send its spectrum; everything else gives th
 
 Let only one program use a meter at a time. Over USB, the operating system hands every reply to all programs that have the meter open, so a second one would take the first one's readings for its own.
 
+## Libraries
+
+The Rust, C and Python APIs can do the same as the program:
+
+| `ls372` | Rust and Python, methods of `Meter` | C |
+|---|---|---|
+| `list` | function `list`, in Python `list_meters` | – |
+| `info` | `serial`, `firmware`, `battery`, `error_code` | `ls372_serial`, `ls372_firmware`, `ls372_battery`, `ls372_error_code` |
+| `measure` | `measure` | `ls372_measure` |
+| `wait` | `wait_button`, `on_button` | `ls372_wait_button`, `ls372_on_button` |
+| `spectrum` | `spectrum` | `ls372_spectrum` |
+| `history` | `history` | `ls372_history` |
+| `settings` | `settings`, `set_language`, `set_auto_off` | `ls372_read_settings`, `ls372_set_language`, `ls372_set_auto_off` |
+| `calibrate` | `calibrate`, without asking first | `ls372_calibrate`, without asking first |
+
 ## Rust
 
 ```rust
@@ -77,6 +104,10 @@ let meter = linshang_ls372::Meter::open()?;
 let reading = meter.measure()?;
 println!("L {} a {} b {}", reading.lab.l, reading.lab.a, reading.lab.b);
 let percent = meter.spectrum()?; // [f64; 31]
+
+println!("{} V, error code {}", meter.battery()?, meter.error_code()?);
+meter.set_auto_off(Some(30))?; // minutes; None for never
+meter.calibrate()?; // only on the closed white cap
 ```
 
 The meter sends the reading by itself when its button is pressed. Register a function to get it:
@@ -114,6 +145,12 @@ with linshang_ls372.Meter() as meter:
     reading = meter.measure()
     print(reading.lab, reading.rgb)
     print(dict(zip(linshang_ls372.WAVELENGTHS, meter.spectrum())))
+    print(meter.battery(), meter.error_code())      # volts; 0 if all is well
+    meter.set_auto_off(30)                          # minutes; None for never
+    meter.set_language("english")
+    print(meter.settings(), meter.history())
+    meter.calibrate()                               # only on the closed white cap
+
     reading = meter.wait_button(timeout=60)         # waits for one press of the button
 
     meter.on_button(lambda r: print(r.lab))         # calls a function at every press
