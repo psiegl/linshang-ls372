@@ -15,6 +15,13 @@ pyo3::create_exception!(
     "The meter could not be used."
 );
 
+pyo3::create_exception!(
+    linshang_ls372,
+    MeterDisconnected,
+    MeterError,
+    "The connection to the meter was lost. Open it again to go on."
+);
+
 /// How often a wait checks for Ctrl-C.
 const SLICE: Duration = Duration::from_millis(100);
 
@@ -22,6 +29,7 @@ fn to_py(e: Error) -> PyErr {
     match e {
         Error::Timeout => PyTimeoutError::new_err(e.to_string()),
         Error::Invalid(e) => PyValueError::new_err(e),
+        Error::Disconnected => MeterDisconnected::new_err(e.to_string()),
         _ => MeterError::new_err(e.to_string()),
     }
 }
@@ -297,6 +305,7 @@ fn _linshang_ls372(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add("WAVELENGTHS", pyo3::types::PyTuple::new(m.py(), (0..SPECTRUM_LEN).map(wavelength))?)?;
     m.add("MeterError", m.py().get_type::<MeterError>())?;
+    m.add("MeterDisconnected", m.py().get_type::<MeterDisconnected>())?;
     m.add_class::<Meter>()?;
     m.add_class::<Reading>()?;
     m.add_function(wrap_pyfunction!(list_meters, m)?)

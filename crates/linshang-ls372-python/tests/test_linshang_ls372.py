@@ -115,6 +115,18 @@ class SimulatedMeter(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.meter.measure()
 
+    def test_lost_connection(self):
+        with linshang_ls372.Meter("sim:lost") as meter:
+            meter.measure()
+            with self.assertRaises(linshang_ls372.MeterDisconnected):
+                meter.wait_button()
+        self.assertTrue(issubclass(linshang_ls372.MeterDisconnected, linshang_ls372.MeterError))
+        seen = queue.Queue()
+        with linshang_ls372.Meter("sim:lost") as meter:
+            meter.on_button(seen.put, on_error=seen.put)
+            self.assertEqual(seen.get(timeout=5).lab[0], 62.19)
+            self.assertIsInstance(seen.get(timeout=5), linshang_ls372.MeterDisconnected)
+
     def test_missing_device(self):
         with self.assertRaises(linshang_ls372.MeterError):
             linshang_ls372.Meter("/nonexistent")

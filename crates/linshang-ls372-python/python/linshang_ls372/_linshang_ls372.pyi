@@ -9,6 +9,13 @@ WAVELENGTHS: tuple[int, ...]
 class MeterError(OSError):
     """The meter could not be found, opened or read. Timeouts raise TimeoutError."""
 
+class MeterDisconnected(MeterError):
+    """The connection ended: Bluetooth or the meter was switched off, it went out
+    of reach, or the USB cable was unplugged. Open the meter again to go on.
+
+    Outside Linux, USB raises a plain MeterError instead.
+    """
+
 @final
 class Reading:
     """One measurement, as the meter computes it (D50, 2 degree observer)."""

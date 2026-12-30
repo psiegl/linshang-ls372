@@ -194,17 +194,20 @@ impl Transport for Ble {
     fn send(&mut self, frame: &[u8]) -> Result<()> {
         for packet in frame.chunks(PACKET_LEN) {
             let options = Options::from([("type", Value::from("command"))]);
-            self.link
-                .bluez
-                .0
-                .call_method(
-                    Some("org.bluez"),
-                    self.channel.as_str(),
-                    Some(CHARACTERISTIC),
-                    "WriteValue",
-                    &(packet, options),
-                )
-                .map_err(|e| Error::Io(format!("Bluetooth: {e}")))?;
+            let sent = self.link.bluez.0.call_method(
+                Some("org.bluez"),
+                self.channel.as_str(),
+                Some(CHARACTERISTIC),
+                "WriteValue",
+                &(packet, options),
+            );
+            if let Err(e) = sent {
+                // Perhaps because the connection ended just now.
+                return Err(match self.recv(Duration::ZERO) {
+                    Err(Error::Disconnected) => Error::Disconnected,
+                    _ => Error::Io(format!("Bluetooth: {e}")),
+                });
+            }
         }
         Ok(())
     }
@@ -219,9 +222,10 @@ impl Transport for Ble {
         self.notifications.set_read_timeout(Some(timeout.max(Duration::from_millis(1)))).map_err(io)?;
         let mut packet = [0; 512]; // the longest a characteristic can be
         match self.notifications.read(&mut packet) {
-            Ok(0) => Err(Error::Io("the Bluetooth connection was lost".into())),
+            Ok(0) => Err(Error::Disconnected),
             Ok(n) => Ok(packet[..n].to_vec()),
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => Ok(Vec::new()),
+            Err(e) if e.kind() == ErrorKind::ConnectionReset => Err(Error::Disconnected),
             Err(e) => Err(io(e)),
         }
     }

@@ -22,6 +22,10 @@ impl Link {
         if path == crate::sim::PATH {
             return Ok(Self::with_transport(crate::sim::Sim::default()));
         }
+        #[cfg(feature = "sim")]
+        if path == crate::sim::LOST_PATH {
+            return Ok(Self::with_transport(crate::sim::Sim::lost_after_a_reading()));
+        }
         if path == "ble" || path.starts_with("ble:") {
             #[cfg(target_os = "linux")]
             return crate::ble::Ble::open(path.strip_prefix("ble:")).map(Self::with_transport);

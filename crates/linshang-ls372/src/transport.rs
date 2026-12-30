@@ -71,6 +71,17 @@ impl Usb {
     }
 }
 
+/// The hidraw driver fails with EIO when it reads from a device that is gone,
+/// and with ENODEV when it writes to one.
+#[cfg(target_os = "linux")]
+fn usb_error(e: &std::io::Error) -> Error {
+    use rustix::io::Errno;
+    match Errno::from_io_error(e) {
+        Some(Errno::IO | Errno::NODEV) => Error::Disconnected,
+        _ => Error::Io(e.to_string()),
+    }
+}
+
 #[cfg(target_os = "linux")]
 impl Transport for Usb {
     fn send(&mut self, frame: &[u8]) -> Result<()> {
@@ -78,7 +89,7 @@ impl Transport for Usb {
         // The driver takes a report whole or not at all.
         protocol::to_reports(frame)
             .try_for_each(|report| self.0.write_all(&report))
-            .map_err(|e| Error::Io(e.to_string()))
+            .map_err(|e| usb_error(&e))
     }
 
     fn recv(&mut self, timeout: Duration) -> Result<Vec<u8>> {
@@ -90,7 +101,7 @@ impl Transport for Usb {
         match self.0.read(&mut report) {
             Ok(n) => protocol::from_report(&report[..n]).map(<[u8]>::to_vec),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Ok(Vec::new()),
-            Err(e) => Err(Error::Io(e.to_string())),
+            Err(e) => Err(usb_error(&e)),
         }
     }
 
@@ -146,5 +157,18 @@ mod other {
                 Err(e) => Err(Error::Io(e.to_string())),
             }
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unplugged_cable_is_a_lost_connection() {
+        let error = |number| usb_error(&std::io::Error::from_raw_os_error(number));
+        assert!(matches!(error(5), Error::Disconnected)); // EIO
+        assert!(matches!(error(19), Error::Disconnected)); // ENODEV
+        assert!(matches!(error(13), Error::Io(_))); // EACCES
     }
 }

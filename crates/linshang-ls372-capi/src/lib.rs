@@ -21,6 +21,7 @@ pub enum Status {
     Reply = 6,
     Refused = 7,
     OutOfStep = 8,
+    Disconnected = 9,
 }
 
 /// `ls372_reading`
@@ -104,6 +105,7 @@ fn fail_with(e: &Error) -> Status {
         Error::BadReply(_) => Status::Reply,
         Error::Refused(_) => Status::Refused,
         Error::OutOfStep => Status::OutOfStep,
+        Error::Disconnected => Status::Disconnected,
         Error::Invalid(_) => Status::Argument,
         _ => Status::Io,
     };

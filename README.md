@@ -87,6 +87,8 @@ meter.on_button(|meter, reading| match reading {
 
 The function runs in a thread of its own. On Linux, that thread sleeps until the USB interrupt or the Bluetooth notification arrives. The rest of the program can go on using the meter, and presses during its commands are not lost. The C function `ls372_on_button` and the Python method `on_button` work the same way.
 
+If the connection ends, for example because Bluetooth or the meter is switched off or the cable is unplugged, the function gets the error `Disconnected` and no more calls, and commands fail with the same error. The library does not reconnect by itself: open the meter again. In C the error is `LS372_ERR_DISCONNECTED`, in Python `MeterDisconnected`, which goes to the `on_error` function of `on_button`.
+
 Implement `linshang_ls372::Transport` to reach a meter some other way than over USB or Bluetooth.
 
 ## C

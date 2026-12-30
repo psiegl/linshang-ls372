@@ -13,6 +13,11 @@ pub enum Error {
     Open(String),
     /// Reading from or writing to the device failed.
     Io(String),
+    /// The connection ended: Bluetooth or the meter was switched off, the meter
+    /// went out of reach, or the USB cable was unplugged. Every later command
+    /// gives this too; open the meter again to go on. Outside Linux, USB gives
+    /// [`Io`](Self::Io) instead.
+    Disconnected,
     /// The meter did not answer in time.
     Timeout,
     /// The meter refused the command, with this error code. Over Bluetooth it
@@ -35,6 +40,7 @@ impl fmt::Display for Error {
             Error::NotFound => write!(f, "no LS372 found (USB 2047:0301)"),
             Error::Open(e) => write!(f, "cannot open the meter: {e}"),
             Error::Io(e) => write!(f, "connection error: {e}"),
+            Error::Disconnected => write!(f, "the connection to the meter was lost"),
             Error::Timeout => write!(f, "the meter did not answer in time"),
             Error::Refused(code) => write!(f, "the meter refused the command (code {code})"),
             Error::OutOfStep => write!(

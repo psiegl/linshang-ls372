@@ -166,7 +166,8 @@ impl Meter {
     /// come meanwhile, or while a command runs, follow afterwards. Only during
     /// [`measure`](Self::measure) a press can't be told from the answer.
     ///
-    /// If the connection fails, the function gets the error, and no more calls.
+    /// If the connection fails, the function gets the error, such as
+    /// [`Error::Disconnected`], and no more calls.
     /// Dropping the meter ends the calls as [`stop_button`](Self::stop_button)
     /// does.
     ///

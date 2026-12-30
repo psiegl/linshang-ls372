@@ -10,10 +10,12 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use crate::protocol::{self, FN_DYNAMIC, FN_MEASURE, FN_MEMORY, FN_WRITE, FRAME_START};
-use crate::{Result, Transport};
+use crate::{Error, Result, Transport};
 
 /// Path that opens the simulated meter.
 pub const PATH: &str = "sim";
+/// Path that opens one whose connection is lost after the first measurement.
+pub const LOST_PATH: &str = "sim:lost";
 
 struct Sample {
     values: [i32; 12],
@@ -46,16 +48,22 @@ pub struct Sim {
     measured: usize,
     idle: Duration,
     settings: Vec<u8>,
+    gets_lost: bool,
 }
 
 impl Default for Sim {
     fn default() -> Self {
         let settings = [protocol::seal(vec![1, 0]), protocol::seal(vec![1, 15])].concat();
-        Sim { outbox: VecDeque::new(), measured: 0, idle: Duration::ZERO, settings }
+        Sim { outbox: VecDeque::new(), measured: 0, idle: Duration::ZERO, settings, gets_lost: false }
     }
 }
 
 impl Sim {
+    /// One whose connection is lost after the first measurement.
+    pub fn lost_after_a_reading() -> Self {
+        Sim { gets_lost: true, ..Sim::default() }
+    }
+
     fn reply(&mut self, body: Vec<u8>) {
         self.outbox.push_back(protocol::seal(body));
     }
@@ -145,6 +153,9 @@ impl Transport for Sim {
 
     fn recv(&mut self, timeout: Duration) -> Result<Vec<u8>> {
         if self.outbox.is_empty() {
+            if self.gets_lost && self.measured > 0 {
+                return Err(Error::Disconnected);
+            }
             let nap = timeout.min(Duration::from_millis(300).saturating_sub(self.idle));
             std::thread::sleep(nap);
             self.idle += nap;
@@ -161,7 +172,7 @@ impl Transport for Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Error, Meter};
+    use crate::Meter;
 
     #[test]
     fn whole_session() {
@@ -192,6 +203,21 @@ mod tests {
         assert_eq!(now(&|m| m.set_language(Turkish)), (Turkish, true, 15));
         assert_eq!(now(&|m| m.set_auto_off(None)), (Turkish, false, 15));
         assert_eq!(now(&|m| m.set_auto_off(Some(30))), (Turkish, true, 30));
+    }
+
+    #[test]
+    fn lost_connection() {
+        let m = Meter::open_path(LOST_PATH).unwrap();
+        assert_eq!(m.measure().unwrap().lab.l, 62.19);
+        assert!(matches!(m.wait_button(None), Err(Error::Disconnected)));
+        assert!(matches!(m.serial(), Err(Error::Disconnected)));
+
+        let m = Meter::open_path(LOST_PATH).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        m.on_button(move |_, r| tx.send(r.map(|r| r.lab.l)).unwrap());
+        assert_eq!(rx.recv().unwrap().unwrap(), 62.19);
+        assert!(matches!(rx.recv().unwrap(), Err(Error::Disconnected)));
+        assert!(rx.recv().is_err()); // no more calls
     }
 
     #[test]

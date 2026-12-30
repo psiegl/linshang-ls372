@@ -92,6 +92,9 @@ int main(void)
         CHECK(ls372_on_button(m, pressed, &p) == LS372_OK); /* closing ends it */
     }
     ls372_close(m);
+    CHECK(ls372_open("sim:lost", &m) == LS372_OK && ls372_measure(m, &r) == LS372_OK);
+    CHECK(ls372_wait_button(m, -1, &r) == LS372_ERR_DISCONNECTED && strstr(ls372_last_error(), "lost"));
+    ls372_close(m);
     ls372_close(NULL);
     puts("ok");
     return 0;

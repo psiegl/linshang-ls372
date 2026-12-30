@@ -86,6 +86,18 @@ AB 70 2E 00 00 00 04 00 7E 89
 
 On a real meter, this changed nothing else in the memory from `0x0000` to `0x10FF`; the menu showed the new value, and the meter switched itself off after a minute. Setting the language to Turkish and back to English worked the same way.
 
+## Calibration
+
+| Address | Content |
+|---|---|
+| `0x100` | the last white calibration: 16 × 16 bits unsigned, then the CRC of these 32 bytes |
+
+Found by calibrating a meter three times from its menu: each time, only this block changed in the 45 KB of memory that were compared. The numbers of the three calibrations differed by at most 0.1 %.
+
+They are probably what the sensor reads on the white tile, one number per channel, by which the meter divides later measurements; this is a guess. No command is known that starts a calibration or reads the sensor's raw values. This library does not write here.
+
+A reset from the menu changed nothing in the same memory: settings, calibration and saved readings stayed.
+
 ## Late replies over USB
 
 If nobody reads the USB port, replies stay in the meter, for example those of its button. They then come out with the next commands, one report per command, and all later replies are late by as many reports. A measurement can then be an old one, although its CRC is right. Two presses of the button with no program connected were enough to cause it; plugging in the cable again cured it. To notice it, send two different commands and check that each reply repeats its own command.

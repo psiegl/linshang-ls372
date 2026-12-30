@@ -282,7 +282,7 @@ fn lost_connection() {
     }
     let out = fake.run(&["-d", "ble", "wait", "-n", "2", "--show", "rgb"]);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "#8E989B\n");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("connection was lost"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("connection to the meter was lost"));
 }
 
 #[test]

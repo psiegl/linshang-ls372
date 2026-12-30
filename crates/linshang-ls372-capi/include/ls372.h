@@ -36,7 +36,11 @@ typedef enum ls372_status {
     LS372_ERR_TIMEOUT = 5,   /* the meter did not answer in time */
     LS372_ERR_REPLY = 6,     /* the answer was damaged */
     LS372_ERR_REFUSED = 7,   /* the meter refused the command */
-    LS372_ERR_OUT_OF_STEP = 8 /* its answers lag behind; plug in the USB cable again */
+    LS372_ERR_OUT_OF_STEP = 8, /* its answers lag behind; plug in the USB cable again */
+    /* The connection ended: Bluetooth or the meter was switched off, it went out
+     * of reach, or the USB cable was unplugged. Close the meter and open it again
+     * to go on. Outside Linux, USB gives LS372_ERR_IO instead. */
+    LS372_ERR_DISCONNECTED = 9
 } ls372_status;
 
 typedef struct ls372_meter ls372_meter;
