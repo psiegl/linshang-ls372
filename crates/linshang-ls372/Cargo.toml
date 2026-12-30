@@ -1,0 +1,28 @@
+[package]
+name = "linshang-ls372"
+description = "Read the Linshang LS372 colorimeter over USB or Bluetooth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+readme = "../../README.md"
+categories = ["hardware-support"]
+
+[features]
+# A simulated meter at the path "sim", for tests without hardware.
+sim = []
+
+[dependencies]
+# Pure Rust on Linux: plain hidraw, neither libudev nor libusb needed.
+hidapi = { version = "2.6", default-features = false, features = ["linux-native-basic-udev"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Bluetooth, through BlueZ's D-Bus interface; pure Rust, no libdbus.
+zbus = "5"
+serde = "1"
+
+[lints]
+workspace = true

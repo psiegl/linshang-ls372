@@ -1,0 +1,43 @@
+[package]
+name = "linshang-ls372-cli"
+description = "Command line for the Linshang LS372 colorimeter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+readme = "../../README.md"
+categories = ["command-line-utilities", "hardware-support"]
+
+[[bin]]
+name = "ls372"
+path = "src/main.rs"
+doc = false # its docs would overwrite the library's
+
+[[test]]
+name = "cli"
+required-features = ["sim"]
+
+[[test]]
+name = "bluetooth"
+required-features = ["sim"]
+
+[features]
+sim = ["linshang-ls372/sim"]
+
+[dependencies]
+linshang-ls372.workspace = true
+clap = { version = "4.6", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[target.'cfg(unix)'.dependencies]
+ctrlc = { version = "3", features = ["termination"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = "5"
+nix = { version = "0.30", features = ["signal", "socket"] }
+
+[lints]
+workspace = true

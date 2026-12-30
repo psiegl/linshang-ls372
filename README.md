@@ -1,0 +1,120 @@
+# Linshang LS372 for Linux
+
+Command line and libraries for the Linshang Tech [LS372](https://www.linshangtech.com/product/ls372-portable-colorimeter.html) colorimeter, connected over USB or Bluetooth: the program `ls372`, a Rust library, a C API and a Python API.
+
+```
+$ ls372 measure
+L*  62.19  a*  -3.62  b*  -2.57   C*   4.42  h 215.3°   Y  30.62  x 0.3325  y 0.3562   #8E989B
+```
+
+The meter computes the colours itself, for D50 and the 2° observer. It has 45/0 geometry and a 4 mm aperture, and its spectrum covers 400 to 700 nm in steps of 10 nm. The protocol is described in [docs/protocol.md](docs/protocol.md).
+
+This is an independent project, not affiliated with Linshang. It is tested with a real meter on Linux, over USB and Bluetooth. Over USB, it should also work on Windows and macOS.
+
+## Build
+
+```
+cargo build --release
+```
+
+needs Rust 1.85, a C compiler and Python 3.10 or newer, and builds everything into `target/release/`:
+
+| Crate | Result |
+|---|---|
+| `crates/linshang-ls372` | the Rust library |
+| `crates/linshang-ls372-cli` | the program `ls372` |
+| `crates/linshang-ls372-capi` | `libls372.so` and `libls372.a`; the header is `crates/linshang-ls372-capi/include/ls372.h` |
+| `crates/linshang-ls372-python` | `lib_linshang_ls372.so`, the native part of the Python package |
+
+`cargo install --path crates/linshang-ls372-cli` installs the program.
+
+On Linux, give your user access to the meter, then plug it in again:
+
+```
+ls372 udev-rule | sudo tee /etc/udev/rules.d/70-ls372.rules
+sudo udevadm control --reload
+```
+
+## Command line
+
+```
+ls372 list                       connected meters
+ls372 info                       serial number and firmware version
+ls372 measure -n 3 --spectrum    three measurements with their spectra
+ls372 measure --show lab,rgb     only these values, in this order
+ls372 wait -n 10                 ten measurements with the meter's own button
+ls372 spectrum                   spectrum of the last measurement
+ls372 history                    readings saved on the meter itself
+```
+
+`--show` takes any of `lab`, `luv`, `lch`, `xyz`, `yxy`, `rgb` and `spectrum`, for `measure` and `wait`. The meter sends all of them but XYZ, which is calculated from Y, x, y.
+
+`--format json` prints one JSON object per measurement, `--format csv` a table. `--device` chooses between several meters.
+
+The meter saves a reading only with its own save button, which it shows only while the USB cable is unplugged. It keeps the name and L\*a\*b\*, but no spectrum. To keep readings on the computer, use for example `ls372 -f csv measure >> readings.csv`.
+
+If you press the meter's button while the USB cable is plugged in and no program is using the meter, its answers can lag behind afterwards: each command gets the answer to an earlier one. `ls372` and the libraries notice that when they connect over USB, and refuse to go on. Unplug the cable and plug it in again.
+
+### Bluetooth
+
+On Linux, `--device ble` connects to the first meter in Bluetooth reach, and `--device ble:LS372000001` to the one of that name. It needs BlueZ, but no pairing and no udev rule. The same paths work in the Rust, C and Python APIs.
+
+Over Bluetooth, the meter refuses to send its spectrum; everything else gives the same values as over USB. It accepts one connection at a time, so disconnect the phone app first. In your own programs, close the meter when you are done, or BlueZ keeps the connection.
+
+### One program at a time
+
+Let only one program use a meter at a time. Over USB, the operating system hands every reply to all programs that have the meter open, so a second one would take the first one's readings for its own.
+
+## Rust
+
+```rust
+let mut meter = linshang_ls372::Meter::open()?;
+let reading = meter.measure()?;
+println!("L {} a {} b {}", reading.lab.l, reading.lab.a, reading.lab.b);
+let percent = meter.spectrum()?; // [f64; 31]
+```
+
+Implement `linshang_ls372::Transport` to reach a meter some other way than over USB or Bluetooth.
+
+## C
+
+[`ls372.h`](crates/linshang-ls372-capi/include/ls372.h) documents the API; [`measure.c`](crates/linshang-ls372-capi/examples/measure.c) uses it:
+
+```
+cc -Icrates/linshang-ls372-capi/include crates/linshang-ls372-capi/examples/measure.c \
+   -Ltarget/release -lls372 -Wl,-rpath,$PWD/target/release -o measure
+```
+
+## Python
+
+`pip install ./crates/linshang-ls372-python` builds and installs the package.
+
+```python
+import linshang_ls372
+
+with linshang_ls372.Meter() as meter:
+    reading = meter.measure()
+    print(reading.lab, reading.rgb)
+    print(dict(zip(linshang_ls372.WAVELENGTHS, meter.spectrum())))
+    reading = meter.wait_button(timeout=60)
+```
+
+[`_linshang_ls372.pyi`](crates/linshang-ls372-python/python/linshang_ls372/_linshang_ls372.pyi) lists the whole API. With cargo alone, copy `target/release/lib_linshang_ls372.so` to `crates/linshang-ls372-python/python/linshang_ls372/_linshang_ls372.abi3.so` and put `crates/linshang-ls372-python/python` on `PYTHONPATH`.
+
+## Test
+
+The tests need no meter: the cargo feature `sim` adds a simulated one, which opens under the path `sim`. The Bluetooth tests run against a fake BlueZ and need `dbus-daemon`.
+
+```
+cargo test --workspace --all-features
+pip install ./crates/linshang-ls372-python -C build-args="--features sim"
+python crates/linshang-ls372-python/tests/test_linshang_ls372.py
+```
+
+## Plans
+
+See [TODO.md](TODO.md).
+
+## Licence
+
+[MIT](LICENSE)

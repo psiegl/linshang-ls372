@@ -1,0 +1,20 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "linshang-ls372"
+description = "Read the Linshang LS372 colorimeter over USB or Bluetooth"
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Patrick Siegl" }]
+requires-python = ">=3.10"
+keywords = ["colorimeter", "ls372", "linshang", "color", "spectrum"]
+dynamic = ["version"]
+
+[project.urls]
+Repository = "https://github.com/psiegl/linshang-ls372"
+
+[tool.maturin]
+python-source = "python"
+module-name = "linshang_ls372._linshang_ls372"

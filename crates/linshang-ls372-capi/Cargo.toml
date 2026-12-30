@@ -1,0 +1,29 @@
+[package]
+name = "linshang-ls372-capi"
+description = "C API for the Linshang LS372 colorimeter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+readme = "../../README.md"
+categories = ["hardware-support", "external-ffi-bindings"]
+
+[lib]
+name = "ls372" # libls372.so, libls372.a
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[[test]]
+name = "c_program"
+required-features = ["sim"]
+
+[features]
+sim = ["linshang-ls372/sim"]
+
+[dependencies]
+linshang-ls372.workspace = true
+
+[lints]
+workspace = true

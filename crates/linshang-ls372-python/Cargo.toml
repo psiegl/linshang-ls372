@@ -1,0 +1,33 @@
+[package]
+name = "linshang-ls372-python"
+description = "Python API for the Linshang LS372 colorimeter"
+publish = false # goes to PyPI as a wheel, not to crates.io
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+
+[lib]
+name = "_linshang_ls372"
+crate-type = ["cdylib"]
+# An extension module leaves Python's symbols open, so test binaries don't
+# link. The tests are in tests/, in Python.
+test = false
+doctest = false
+doc = false
+
+[features]
+sim = ["linshang-ls372/sim"]
+
+[dependencies]
+linshang-ls372.workspace = true
+pyo3 = { version = "0.30", features = ["abi3-py310", "extension-module"] }
+
+[build-dependencies]
+pyo3-build-config = "0.30"
+
+[lints]
+workspace = true

@@ -1,0 +1,2 @@
+# Linshang LS372 colorimeter: access for the user at the seat, without root.
+KERNEL=="hidraw*", ATTRS{idVendor}=="2047", ATTRS{idProduct}=="0301", MODE="0660", TAG+="uaccess"
